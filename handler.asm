@@ -3,7 +3,6 @@ ROMPAGE equ 24
 dstore  equ #2035
 v_iy    equ #2037
 polls   equ #2039
-cursd   equ #203A       ; side currently in the drive
 sides   equ #213B       ; set by installer
 xmode   equ #2140       ; 0=read 1=write 2=format 3=scan
 rtrk    equ #2141       ; read track in progress
@@ -17,6 +16,18 @@ fneed   equ #2149
 fgot    equ #214A
 scanf   equ #214B       ; bit0 = differs, bit1 = condition failed
 trkn    equ #214C       ; image track number (cylinder and head)
+fleft   equ #2150       ; bytes the short path may still supply
+fstart  equ #2152
+faddr   equ #2154
+fpage   equ #2156
+fsret   equ #2158       ; return address of the status poll
+fdret   equ #215A       ; return address of the data read
+fdkind  equ #215C       ; 0 = INI, 1 = IN A,(C)
+lret    equ #215D
+lop     equ #215F
+plain_n equ #2160
+s_af    equ #27FE       ; short path stack frame
+s_hl    equ #27FA
 fbuf    equ #2300       ; CHRN list while formatting
 altdsk  equ #2900       ; 256 byte descriptor of the other side
 v_sp    equ #2000
@@ -59,17 +70,134 @@ nmi:    ld (v_sp),sp
         push af
         ld a,r
         ld (v_r),a
-        pop af
+        push bc
+        push hl
+        ld bc,#243B
+        in a,(c)
+        ld (v_sel),a
+; ---- short path: polling and reading during a plain sector read ----
+        ld a,(fphase)
+        dec a
+        jp nz,miss
+        ld a,#02
+        out (c),a
+        inc b
+        in a,(c)
+        dec b
+        and #10
+        jp z,miss                   ; NMI button
+        ld a,#C2
+        out (c),a
+        inc b
+        in l,(c)
+        dec b
+        inc a
+        out (c),a
+        inc b
+        in h,(c)
+        dec b                       ; HL = return address
+        ld a,#DA
+        out (c),a
+        inc b
+        in a,(c)
+        dec b
+        dec a
+        jr z,qstat
+        dec a
+        jp nz,miss
+        ld a,(fdret)
+        cp l
+        jp nz,miss
+        ld a,(fdret+1)
+        cp h
+        jp nz,miss
+        ld a,(fdkind)
+        or a
+        jr nz,qd1
+        ld a,(s_hl+1)               ; INI target must be in plain RAM
+        cp #41
+        jp c,miss
+qd1:    ld hl,(fleft)
+        ld a,h
+        or l
+        jp z,miss
+        dec hl
+        ld (fleft),hl
+        ld a,#56
+        out (c),a
+        inc b
+        in a,(c)
+        ld (v_mmu),a
+        ld a,(fpage)
+        defb #ED,#92,#56
+        ld hl,(faddr)
+        ld b,(hl)
+        inc hl
+        ld (faddr),hl
+        ld a,(v_mmu)
+        defb #ED,#92,#56
+        xor a
+        ld (polls),a
+        ld a,(fdkind)
+        or a
+        jr nz,qina
+        ld hl,(s_hl)
+        dec hl
+        ld (hl),b
+        jr qdone
+qina:   ld a,b                      ; IN A,(C): value and flags
+        or a
         push af
+        pop hl
+        ld a,(s_af)
+        and 1
+        or l
+        ld l,a
+        ld h,b
+        ld (s_af),hl
+        jr qdone
+qstat:  ld a,(fsret)
+        cp l
+        jr nz,miss
+        ld a,(fsret+1)
+        cp h
+        jr nz,miss
+        ld hl,polls
+        inc (hl)
+        bit 7,(hl)
+        jr nz,miss
+        ld a,(s_af)
+        and 1
+        or #A4                      ; flags for IN of #F0
+        ld l,a
+        ld h,#F0
+        ld (s_af),hl
+qdone:  defb #ED,#91,#02,0
+        ld bc,#243B
+        ld a,(v_sel)
+        out (c),a
+        ld a,(v_r)
+        ld b,a
+        sub 14
+        xor b
+        and #7F
+        xor b
+        ld r,a
+        pop hl
+        pop bc
+        pop af
+        ld sp,(v_sp)
+        retn
+miss:   pop hl
+        pop bc
+; ---- full path ----
         ld (v_iy),iy
         ld (v_bc),bc
         ld (v_de),de
         ld (v_hl),hl
         pop hl
         ld (v_af),hl
-        ld bc,#243B
-        in a,(c)
-        ld (v_sel),a
+        call sync
         ld a,(fphase)               ; mid-transfer the speed is ours
         or a
         jr nz,fast
@@ -85,18 +213,7 @@ fast:
         ld a,#02
         call rdreg
         bit 4,a
-        jp z,exit                   ; not an I/O trap
-        ld a,(fphase)               ; DRIVE pressed? swap between commands
-        or a
-        jr nz,noswap
-        ld a,#7F
-        call rdreg
-        ld hl,cursd
-        cp (hl)
-        jr z,noswap
-        ld (hl),a
-        call swapd
-noswap:
+        jp z,button                 ; not an I/O trap: NMI button
         ld a,#DA
         call rdreg
         cp 1
@@ -104,11 +221,11 @@ noswap:
         cp 2
         jr z,rdata
         cp 3
-        jr nz,done
+        jp nz,done
         ld a,#D9
         call rdreg
         call wdata
-        jr done
+        jp done
 rstat:  ld a,(fphase)
         ld b,#80
         or a
@@ -136,6 +253,11 @@ notex:
         ld b,#D0
 give:   ld a,b
         call patch
+        ld a,(lop)
+        cp #78
+        jr nz,done
+        ld hl,(lret)
+        ld (fsret),hl
         jr done
 rdata:  ld a,(fphase)
         cp 1
@@ -162,8 +284,20 @@ rexec:  ld a,(xmode)
         ld (polls),a
         call nextbyte
         call patch
+        ld a,(lop)
+        ld b,0
+        cp #A2
+        jr z,learn
+        inc b
+        cp #78
+        jr nz,done
+learn:  ld a,b
+        ld (fdkind),a
+        ld hl,(lret)
+        ld (fdret),hl
 done:   defb #ED,#91,#02,0          ; clear trap
-exit:   ld a,(fphase)               ; stay at 28MHz until the command ends
+exit:   call arm
+        ld a,(fphase)               ; stay at 28MHz until the command ends
         or a
         ld a,3
         jr nz,spd
@@ -189,7 +323,11 @@ spd:    defb #ED,#92,#07
         ld sp,(v_sp)
         retn                        ; also pages the Multiface out
 
-; swap sides
+; NMI button: swap sides
+button: call swapd
+        xor a
+        ld (fphase),a
+        jp exit
 swapd:  ld a,(altdsk+#FE)           ; no second disk?
         or a
         ret z
@@ -209,6 +347,101 @@ swap:   ld c,(hl)
         ld (idx),a
         ret
 
+; account for bytes supplied by the short path
+sync:   ld hl,(fstart)
+        ld de,(fleft)
+        or a
+        sbc hl,de
+        ld de,0
+        ld (fstart),de
+        ld (fleft),de
+        ret z
+        ex de,hl                    ; DE = bytes used
+        ld hl,(dpos)
+        add hl,de
+        ld (dpos),hl
+        ld hl,(dleft)
+        or a
+        sbc hl,de
+        ld (dleft),hl
+        ld hl,(dptr)
+        add hl,de
+        ld (dptr),hl
+        ret nc
+        ld hl,dptr+2
+        inc (hl)
+        ret
+; prepare the short path for the next bytes, if the sector is a plain one
+arm:    ld a,(fphase)
+        dec a
+        jr nz,disarm
+        ld a,(xmode)
+        or a
+        jr nz,disarm
+        ld hl,(noisy)               ; plain data ends at the lower of
+        ld de,(dstore)              ; "unstable from" and "stored up to"
+        or a
+        sbc hl,de
+        add hl,de
+        jr nc,arm0
+        ex de,hl
+arm0:   ld hl,(dpos)
+        ex de,hl
+        or a
+        sbc hl,de                   ; HL = plain bytes remaining
+        jr c,disarm
+        jr z,disarm
+        ld (plain_n),hl
+        ld hl,(dptr)
+        ld a,h
+        rlca
+        rlca
+        rlca
+        and 7
+        ld b,a
+        ld a,(dptr+2)
+        add a,a
+        add a,a
+        add a,a
+        or b
+        ld b,a
+        ld a,(ibase)
+        add a,b
+        ld (fpage),a
+        ld a,h
+        and #1F
+        or #C0
+        ld h,a
+        ld (faddr),hl
+        ex de,hl
+        ld hl,#E000
+        or a
+        sbc hl,de                   ; HL = room left in this page
+        ld de,(dleft)
+        dec de                      ; last byte goes the long way
+        push hl
+        or a
+        sbc hl,de
+        pop hl
+        jr c,arm1
+        ex de,hl
+arm1:   ld de,(plain_n)
+        push hl
+        or a
+        sbc hl,de
+        pop hl
+        jr c,arm2
+        ex de,hl
+arm2:   ld (fleft),hl
+        ld (fstart),hl
+        ret
+disarm: ld hl,0
+        ld (fsret),hl
+        ld (fdret),hl
+        ld (fleft),hl
+        ld (fstart),hl
+        ret
+
 rdreg:  ld bc,#243B
         out (c),a
         inc b
@@ -217,6 +450,8 @@ rdreg:  ld bc,#243B
 
 ; give A to whichever IN instruction was trapped
 patch:  ld e,a
+        xor a
+        ld (lop),a
         ld a,#C2
         call rdreg
         ld l,a
@@ -240,7 +475,9 @@ patch:  ld e,a
         inc hl
         call codeb
         ld d,a
-isED:   ld a,d
+isED:   ld (lret),hl
+        ld a,d
+        ld (lop),a
         and #E7
         cp #A2                      ; INI IND INIR INDR
         jr z,block

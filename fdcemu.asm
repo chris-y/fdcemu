@@ -95,10 +95,6 @@ one:
         ld de,#8000
         ld bc,relend-reloc
         ldir
-        ld hl,drive
-        ld de,dbuf-reloc+#8000
-        ld bc,dend-drive
-        ldir
         ld hl,vars
         ld de,varsbuf-reloc+#8000
         ld bc,512
@@ -361,8 +357,13 @@ reloc:
         ld sp,#BF00
         xor a
         out (#E3),a                 ; page divMMC out
-        defb #ED,#91,#B8,0          ; no DivMMC entry points for now
-        defb #ED,#91,#BB,0
+        ld a,#83
+        ld bc,#243B
+        out (c),a
+        inc b
+        in a,(c)
+        and #FE                     ; disable divMMC
+        defb #ED,#92,#83
         defb #ED,#91,#07,3
         ld bc,#7FFD
         ld a,#10
@@ -388,11 +389,6 @@ roml:   ld a,e
         ld a,e
         cp 4
         jr nz,roml
-        defb #ED,#91,#04,4          ; DivMMC ROM: DRIVE button code
-        ld hl,dbuf-reloc+#8000
-        ld de,0
-        ld bc,dend-drive
-        ldir
         defb #ED,#91,#04,5          ; Multiface ROM + RAM
         ld hl,0
         ld de,1
@@ -439,29 +435,8 @@ roml:   ld a,e
         out (c),a
         inc b
         in a,(c)
-        or #18                      ; allow Multiface and DRIVE NMIs
+        or 8                        ; allow Multiface NMI
         defb #ED,#92,#06
-        ld a,#09
-        dec b
-        out (c),a
-        inc b
-        in a,(c)
-        or 8                        ; clear DivMMC mapram
-        defb #ED,#92,#09
-        ld a,#0A
-        dec b
-        out (c),a
-        inc b
-        in a,(c)
-        or #10                      ; DivMMC automap on
-        defb #ED,#92,#0A
-        ld a,#80                    ; map DivMMC RAM, clear the side
-        out (#E3),a
-        xor a
-        ld (#2002),a
-        out (#E3),a
-        defb #ED,#91,#7F,0
-        defb #ED,#91,#BB,2          ; only entry point: DRIVE NMI at 0066
         defb #ED,#91,#C0,8          ; stackless NMI
         defb #ED,#91,#D8,1          ; trap +3 FDC ports
         defb #ED,#91,#07,0          ; 3.5MHz
@@ -470,10 +445,7 @@ roml:   ld a,e
         ld i,a
         jp 0                        ; start the +3: choose "Loader"
 varsbuf: equ $
-hbuf:    equ varsbuf+640            ; 512 vars + 128 DRIVE code
-dbuf:    equ varsbuf+512
+hbuf:    equ varsbuf+512
 relend:
 handler: incbin "handler.bin"
 hend:
-drive:   incbin "drive.bin"
-dend:

@@ -7,8 +7,8 @@ Install: copy this folder to the SD card and run install.bas from the Browser.
 Use:     .fdcemu game.dsk
          .fdcemu sidea.dsk sideb.dsk
          The +3 start-up menu appears: press ENTER on "Loader".
-Sides:   when a game asks you to turn the disk over, press the DRIVE button,
-         then press a key. Press DRIVE again to go back. There is no on-screen
+Sides:   when a game asks you to turn the disk over, press the NMI button,
+         then press a key. Press NMI again to go back. There is no on-screen
          confirmation. If the first name ends "A.dsk", the matching "B.dsk"
          is loaded automatically.
 Sizes:   one image up to 512K, or two image files up to 256K each.
@@ -19,8 +19,8 @@ Browser: add this line to c:/nextzxos/enBrowsext.cfg :
 
          FDCEmu:f.dsk:<cls:.fdcemu "|"
 
-After:   hard reset (F1) or power cycle; the ROMs, Multiface and DivMMC ROM
-         are replaced.
+After:   hard reset (F1) or power cycle; the ROMs and Multiface are
+         replaced.
 
 Needs a core with I/O traps (NextRegs D8-DA, marked experimental).
 
@@ -37,4 +37,4 @@ Double sided images are limited to 83 tracks in total and 512K, so 40 track
 disks work but 80 track (720K) disks do not.
 Drive B requests are served by the disk in the emulated drive.
 
-Build (pasmo):  pasmo drive.asm drive.bin ; pasmo handler.asm handler.bin ; pasmo fdcemu.asm FDCEMU
+Build (pasmo):  pasmo handler.asm handler.bin ; pasmo fdcemu.asm FDCEMU
