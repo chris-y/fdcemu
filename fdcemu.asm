@@ -1,9 +1,10 @@
-; .fdcemu game.dsk [rom]
+; .fdcemu sidea.dsk [sideb.dsk] [file.rom]
 F_OPEN  equ #9A
 F_CLOSE equ #9B
 F_READ  equ #9D
-ROMPAGE equ 56
-IMGPAGE equ 64
+ROMPAGE equ 24
+IMGPAGE equ 32
+BPAGE   equ 64
         org #2000
         ld a,h
         or l
@@ -13,12 +14,26 @@ IMGPAGE equ 64
         jp c,usage
         ld de,name2
         call word
-        jr nc,gotrom
-        ld hl,defrom
+        jr c,defr                   ; nothing more
+        push hl
+        ld hl,name2
+        call isrom
+        pop hl
+        jr z,args                   ; second word was the ROM
+        push hl
+        ld hl,name2
+        ld de,nameb
+        ld bc,128
+        ldir
+        pop hl
+        ld de,name2
+        call word
+        jr nc,args
+defr:   ld hl,defrom
         ld de,name2
         ld bc,defend-defrom
         ldir
-gotrom:
+args:
         di
         ld a,#56
         call rdreg
@@ -26,9 +41,35 @@ gotrom:
         ei
         ld hl,name1
         ld d,IMGPAGE
+        ld e,64
+        call loadfile
+        jp c,ferr
+        ld a,(pages)
+        cp 33
+        jr nc,big                   ; one large image fills both slots
+        ld a,(nameb)
+        or a
+        jr nz,loadb
+        call guessb                 ; "...A.dsk" -> try "...B.dsk"
+        jr c,noside
+        ld hl,nameb
+        ld d,BPAGE
+        ld e,32
+        call loadfile
+        jr c,noside
+        jr haveb
+loadb:  ld hl,nameb
+        ld d,BPAGE
         ld e,32
         call loadfile
         jp c,ferr
+haveb:  ld a,1
+        ld (twosides),a
+        jr noside
+big:    ld a,(nameb)
+        or a
+        jp nz,ferr
+noside:
         ld hl,name2
         ld d,ROMPAGE
         ld e,8
@@ -38,61 +79,29 @@ gotrom:
         cp 8                        ; ROM file must be 64K
         jp nz,rerr
         di
-        defb #ED,#91,#56,IMGPAGE
-        ld a,(#C000)
-        cp 'E'
-        ld a,1
-        jr z,isext
-        ld a,(#C000)
-        cp 'M'
-        jp nz,derr
-        xor a
-isext:  ld (vars+#33),a
-        ld a,(#C030)
-        ld b,a                      ; tracks
-        ld a,(#C031)
-        cp 1
-        jp nz,derr                  ; single sided only
-        ld a,b
-        cp 85
-        jp nc,derr
-        ld (vars+#34),a
-        ld ix,vars+#40
-        ld iy,#C034
-        ld hl,256                   ; C:HL = offset of track
-        ld c,0
-tl:     ld a,(vars+#33)
+        ld a,IMGPAGE
+        ld ix,vars
+        call parse
+        jp c,derr
+        ld a,(twosides)
         or a
-        jr z,tstd
-        ld d,(iy+0)
-        ld e,0
-        inc iy
-        jr tgo
-tstd:   ld de,(#C032)
-tgo:    ld a,d
-        or e
-        jr nz,tfmt
-        ld (ix+0),a
-        ld (ix+1),a
-        ld (ix+2),a
-        jr tnext
-tfmt:   ld (ix+0),l
-        ld (ix+1),h
-        ld (ix+2),c
-        add hl,de
-        jr nc,tnext
-        inc c
-tnext:  inc ix
-        inc ix
-        inc ix
-        djnz tl
+        jr z,one
+        ld a,BPAGE
+        ld ix,vars+256
+        call parse
+        jp c,derr
+one:
         ld hl,reloc
         ld de,#8000
         ld bc,relend-reloc
         ldir
+        ld hl,drive
+        ld de,dbuf-reloc+#8000
+        ld bc,dend-drive
+        ldir
         ld hl,vars
         ld de,varsbuf-reloc+#8000
-        ld bc,#140
+        ld bc,512
         ldir
         ld hl,handler
         ld de,hbuf-reloc+#8000
@@ -174,6 +183,16 @@ lf:     ld a,d
         inc d
         dec e
         jr nz,lf
+        ld a,(handle)               ; anything left over?
+        ld hl,onebyte
+        ld bc,1
+        rst 8
+        defb F_READ
+        jr c,lfx
+        ld a,b
+        or c
+        scf
+        jr nz,lfx
 lfok:   or a
 lfx:    push af
         ld a,(handle)
@@ -187,6 +206,106 @@ rdreg:  ld bc,#243B
         out (c),a
         inc b
         in a,(c)
+        ret
+; Z if the name at HL ends in "rom"
+isrom:  ld a,(hl)
+        inc hl
+        or a
+        jr nz,isrom
+        ld de,-4
+        add hl,de
+        ld a,(hl)
+        or #20
+        cp 'r'
+        ret nz
+        inc hl
+        ld a,(hl)
+        or #20
+        cp 'o'
+        ret nz
+        inc hl
+        ld a,(hl)
+        or #20
+        cp 'm'
+        ret
+guessb: ld hl,name1
+        ld de,nameb
+        ld bc,128
+        ldir
+        ld hl,nameb
+gb:     ld a,(hl)
+        inc hl
+        or a
+        jr nz,gb
+        ld de,-6                    ; the letter before ".dsk"
+        add hl,de
+        ld a,(hl)
+        or #20
+        cp 'a'
+        scf
+        ret nz
+        inc (hl)
+        or a
+        ret
+; A = first page of an image, IX = 256 byte descriptor. Carry = unsupported
+parse:  push ix
+        pop hl
+        ld de,#FC
+        add hl,de                   ; HL -> page, extended flag, tracks
+        ld (hl),a
+        inc hl
+        defb #ED,#92,#56
+        ld a,(#C000)
+        cp 'E'
+        ld a,1
+        jr z,isext
+        ld a,(#C000)
+        cp 'M'
+        scf
+        ret nz
+        xor a
+isext:  ld (hl),a
+        ld (isx),a
+        inc hl
+        ld a,(#C031)
+        cp 1
+        scf
+        ret nz                      ; single sided only
+        ld a,(#C030)
+        cp 85
+        ccf
+        ret c
+        ld (hl),a
+        ld b,a
+        ld iy,#C034
+        ld hl,256                   ; C:HL = offset of track
+        ld c,0
+tl:     ld a,(isx)
+        or a
+        jr z,tstd
+        ld d,(iy+0)
+        ld e,0
+        inc iy
+        jr tgo
+tstd:   ld de,(#C032)
+tgo:    ld a,d
+        or e
+        jr nz,tfmt
+        ld (ix+0),a
+        ld (ix+1),a
+        ld (ix+2),a
+        jr tnext
+tfmt:   ld (ix+0),l
+        ld (ix+1),h
+        ld (ix+2),c
+        add hl,de
+        jr nc,tnext
+        inc c
+tnext:  inc ix
+        inc ix
+        inc ix
+        djnz tl
+        or a
         ret
 usage:  ld hl,m1
         jr print
@@ -204,10 +323,10 @@ pr:     ld a,(hl)
         rst #10
         inc hl
         jr pr
-m1:     defb ".fdcemu game.dsk [rom]",13,0
+m1:     defb ".fdcemu a.dsk [b.dsk] [rom]",13,0
 defrom: defb "c:/machines/next/plus3.rom",0
 defend:
-m2:     defb "Can't read file",13,0
+m2:     defb "Can't read file or too big",13,0
 m3:     defb "ROM file must be 64K",13,0
 m4:     defb "Unsupported DSK",13,0
 handle: defb 0
@@ -215,7 +334,11 @@ pages:  defb 0
 oldmmu: defb 0
 name1:  defs 128
 name2:  defs 128
-vars:   defs #140
+nameb:  defs 128
+twosides: defb 0
+isx:    defb 0
+onebyte: defb 0
+vars:   defs 512
 
 ; ---- runs at #8000: no return from here ----
 reloc:
@@ -223,13 +346,8 @@ reloc:
         ld sp,#BF00
         xor a
         out (#E3),a                 ; page divMMC out
-        ld a,#83
-        ld bc,#243B
-        out (c),a
-        inc b
-        in a,(c)
-        and #FE                     ; disable divMMC
-        defb #ED,#92,#83
+        defb #ED,#91,#B8,0          ; no DivMMC entry points for now
+        defb #ED,#91,#BB,0
         defb #ED,#91,#07,3
         ld bc,#7FFD
         ld a,#10
@@ -255,6 +373,11 @@ roml:   ld a,e
         ld a,e
         cp 4
         jr nz,roml
+        defb #ED,#91,#04,4          ; DivMMC ROM: DRIVE button code
+        ld hl,dbuf-reloc+#8000
+        ld de,0
+        ld bc,dend-drive
+        ldir
         defb #ED,#91,#04,5          ; Multiface ROM + RAM
         ld hl,0
         ld de,1
@@ -265,9 +388,12 @@ roml:   ld a,e
         ld de,0
         ld bc,hend-handler
         ldir
-        ld hl,varsbuf-reloc+#8000+#33
-        ld de,#2033
-        ld bc,#140-#33
+        ld hl,varsbuf-reloc+#8000
+        ld de,#2040
+        ld bc,256
+        ldir
+        ld de,#2900
+        ld bc,256
         ldir
         defb #ED,#91,#03,#B3        ; leave config mode as a +3
         ld bc,#1FFD
@@ -276,6 +402,20 @@ roml:   ld a,e
         ld bc,#7FFD
         out (c),a                   ; ROM 0, RAM page 0
         defb #ED,#91,#8C,0          ; no alternate ROM
+        ld a,#08
+        ld bc,#243B
+        out (c),a
+        inc b
+        in a,(c)
+        and #BF                     ; RAM contention on, as on a +3
+        defb #ED,#92,#08
+        ld a,#05
+        dec b
+        out (c),a
+        inc b
+        in a,(c)
+        and #FB                     ; 50Hz
+        defb #ED,#92,#05
         defb #ED,#91,#15,0          ; sprites off
         defb #ED,#91,#69,0          ; layer 2 off
         defb #ED,#91,#6B,0          ; tilemap off
@@ -284,8 +424,29 @@ roml:   ld a,e
         out (c),a
         inc b
         in a,(c)
-        or 8                        ; allow Multiface NMI
+        or #18                      ; allow Multiface and DRIVE NMIs
         defb #ED,#92,#06
+        ld a,#09
+        dec b
+        out (c),a
+        inc b
+        in a,(c)
+        or 8                        ; clear DivMMC mapram
+        defb #ED,#92,#09
+        ld a,#0A
+        dec b
+        out (c),a
+        inc b
+        in a,(c)
+        or #10                      ; DivMMC automap on
+        defb #ED,#92,#0A
+        ld a,#80                    ; map DivMMC RAM, clear the side
+        out (#E3),a
+        xor a
+        ld (#2002),a
+        out (#E3),a
+        defb #ED,#91,#7F,0
+        defb #ED,#91,#BB,2          ; only entry point: DRIVE NMI at 0066
         defb #ED,#91,#C0,8          ; stackless NMI
         defb #ED,#91,#D8,1          ; trap +3 FDC ports
         defb #ED,#91,#07,0          ; 3.5MHz
@@ -294,7 +455,10 @@ roml:   ld a,e
         ld i,a
         jp 0                        ; start the +3: choose "Loader"
 varsbuf: equ $
-hbuf:    equ varsbuf+#140
+hbuf:    equ varsbuf+640            ; 512 vars + 128 DRIVE code
+dbuf:    equ varsbuf+512
 relend:
 handler: incbin "handler.bin"
 hend:
+drive:   incbin "drive.bin"
+dend:

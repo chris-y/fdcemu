@@ -1,8 +1,10 @@
 ; uPD765 emulator, runs from Multiface ROM (0000) with workspace in MF RAM (2000)
-IMGPAGE equ 64
-ROMPAGE equ 56
+ROMPAGE equ 24
 dstore  equ #2035
 v_iy    equ #2037
+polls   equ #2039
+cursd   equ #203A       ; side currently in the drive
+altdsk  equ #2900       ; 256 byte descriptor of the other side
 v_sp    equ #2000
 v_af    equ #2002
 v_bc    equ #2004
@@ -29,8 +31,9 @@ dpos    equ #202D
 noisy   equ #202F       ; 2 bytes: offset from which data is unstable
 st1     equ #2031
 st2     equ #2032
-ext     equ #2033       ; 1 = extended DSK  (set by installer)
-ntrk    equ #2034       ; set by installer
+ibase   equ #213C       ; first 8K page of the disk in the drive
+ext     equ #213D
+ntrk    equ #213E
 trkoff  equ #2040       ; 84 x 3 bytes      (set by installer)
 tib     equ #2200       ; copy of Track-Info block
 stack   equ #2800
@@ -53,10 +56,14 @@ nmi:    ld (v_sp),sp
         ld bc,#243B
         in a,(c)
         ld (v_sel),a
+        ld a,(fphase)               ; mid-transfer the speed is ours
+        or a
+        jr nz,fast
         ld a,#07
         call rdreg
         and 3
         ld (v_spd),a
+fast:
         defb #ED,#91,#07,3          ; 28MHz while we work
         ld a,#56
         call rdreg
@@ -64,7 +71,18 @@ nmi:    ld (v_sp),sp
         ld a,#02
         call rdreg
         bit 4,a
-        jr z,exit                   ; not an I/O trap
+        jp z,exit                   ; not an I/O trap
+        ld a,(fphase)               ; DRIVE pressed? swap between commands
+        or a
+        jr nz,noswap
+        ld a,#7F
+        call rdreg
+        ld hl,cursd
+        cp (hl)
+        jr z,noswap
+        ld (hl),a
+        call swapd
+noswap:
         ld a,#DA
         call rdreg
         cp 1
@@ -83,7 +101,20 @@ rstat:  ld a,(fphase)
         jr z,give
         ld b,#F0
         dec a
+        jr nz,notex
+        ld hl,polls                 ; polled but never read = overrun
+        inc (hl)
+        bit 7,(hl)
         jr z,give
+        ld a,#10
+        ld (st1),a
+        ld a,(st2)
+        and #40
+        ld (st2),a
+        call fin1
+        ld b,#D0
+        jr give
+notex:
         ld b,#D0
 give:   ld a,b
         call patch
@@ -105,11 +136,17 @@ rdata:  ld a,(fphase)
         ld (hl),0
 rd2:    call patch
         jr done
-rexec:  call nextbyte
+rexec:  xor a
+        ld (polls),a
+        call nextbyte
         call patch
 done:   defb #ED,#91,#02,0          ; clear trap
-exit:   ld a,(v_spd)
-        defb #ED,#92,#07
+exit:   ld a,(fphase)               ; stay at 28MHz until the command ends
+        or a
+        ld a,3
+        jr nz,spd
+        ld a,(v_spd)
+spd:    defb #ED,#92,#07
         ld bc,#243B
         ld a,(v_sel)
         out (c),a
@@ -129,6 +166,26 @@ exit:   ld a,(v_spd)
         pop af
         ld sp,(v_sp)
         retn                        ; also pages the Multiface out
+
+; swap sides
+swapd:  ld a,(altdsk+#FE)           ; no second disk?
+        or a
+        ret z
+        ld hl,#2040
+        ld de,altdsk
+        ld b,0
+swap:   ld c,(hl)
+        ld a,(de)
+        ld (hl),a
+        ld a,c
+        ld (de),a
+        inc hl
+        inc de
+        djnz swap
+        xor a
+        ld (cmdn),a
+        ld (idx),a
+        ret
 
 rdreg:  ld bc,#243B
         out (c),a
@@ -271,7 +328,9 @@ peek:   push hl
         add a,a
         add a,a
         or b
-        add a,IMGPAGE
+        ld b,a
+        ld a,(ibase)
+        add a,b
         defb #ED,#92,#56
         ld a,h
         and #1F
@@ -597,7 +656,9 @@ adc1:   add hl,de
         inc c
 ad2:    dec a
         jr nz,adc1
-go:     ld (dptr),hl
+go:     xor a
+        ld (polls),a
+        ld (dptr),hl
         ld a,c
         ld (dptr+2),a
         ld hl,0
