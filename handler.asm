@@ -4,6 +4,20 @@ dstore  equ #2035
 v_iy    equ #2037
 polls   equ #2039
 cursd   equ #203A       ; side currently in the drive
+sides   equ #213B       ; set by installer
+xmode   equ #2140       ; 0=read 1=write 2=format 3=scan
+rtrk    equ #2141       ; read track in progress
+rcnt    equ #2142
+sidx    equ #2143
+errs1   equ #2144
+errs2   equ #2145
+ncopy   equ #2146
+wsize   equ #2147       ; 2 bytes
+fneed   equ #2149
+fgot    equ #214A
+scanf   equ #214B       ; bit0 = differs, bit1 = condition failed
+trkn    equ #214C       ; image track number (cylinder and head)
+fbuf    equ #2300       ; CHRN list while formatting
 altdsk  equ #2900       ; 256 byte descriptor of the other side
 v_sp    equ #2000
 v_af    equ #2002
@@ -102,7 +116,11 @@ rstat:  ld a,(fphase)
         ld b,#F0
         dec a
         jr nz,notex
-        ld hl,polls                 ; polled but never read = overrun
+        ld a,(xmode)
+        or a
+        jr z,isrd
+        ld b,#B0                    ; CPU -> controller
+isrd:   ld hl,polls                 ; polled but never served = overrun
         inc (hl)
         bit 7,(hl)
         jr z,give
@@ -136,7 +154,11 @@ rdata:  ld a,(fphase)
         ld (hl),0
 rd2:    call patch
         jr done
-rexec:  xor a
+rexec:  ld a,(xmode)
+        or a
+        ld a,#FF
+        jr nz,rd2
+        xor a
         ld (polls),a
         call nextbyte
         call patch
@@ -348,7 +370,11 @@ peek:   push hl
 wdata:  ld e,a
         ld a,(fphase)
         or a
-        ret nz
+        jr z,cmdbyte
+        dec a
+        jp z,execw
+        ret
+cmdbyte:
         ld a,(cmdn)
         ld c,a
         ld b,0
@@ -377,9 +403,15 @@ wdata:  ld e,a
         cp 7
         jr z,recal
         cp 8
-        jr z,sint
+        jp z,sint
         cp 15
         jr z,seek
+        ld hl,xmode
+        ld (hl),0
+        inc hl
+        ld (hl),0                   ; rtrk
+        cp 2
+        jp z,rdtrk
         cp 6
         jp z,read
         cp 12
@@ -387,11 +419,17 @@ wdata:  ld e,a
         cp 10
         jp z,readid
         cp 5
-        jp z,wprot
+        jp z,write
         cp 9
-        jp z,wprot
+        jp z,write
         cp 13
-        jp z,wprot
+        jp z,format
+        cp #11
+        jp z,scan
+        cp #19
+        jp z,scan
+        cp #1D
+        jp z,scan
 invalid:ld a,#80
 res1:   ld (rbuf),a
         ld a,1
@@ -450,7 +488,21 @@ wprot:  ld a,2
         jr res7
 
 ; copy Track-Info for current cylinder to tib. Carry = unformatted
-loadtib:ld a,(cyl)
+loadtib:ld a,(sides)
+        cp 2
+        ld a,(cyl)
+        jr nz,onesd
+        cp 64
+        ccf
+        ret c
+        add a,a
+        ld b,a
+        ld a,(cmd+1)
+        rrca
+        rrca
+        and 1
+        or b
+onesd:  ld (trkn),a
         ld hl,ntrk
         cp (hl)
         ccf
@@ -475,7 +527,7 @@ tloop2:    inc de
         jr nz,tloop
         or a
         ret
-trkbase:ld a,(cyl)
+trkbase:ld a,(trkn)
         ld e,a
         ld d,0
         ld hl,trkoff
@@ -497,7 +549,7 @@ fail:   ld (st1),a
         ld (st2),a
         ld a,#40
         ld hl,cmd+2
-        jr res7
+        jp res7
 
 readid: call loadtib
         jr c,notrk
@@ -544,6 +596,12 @@ find:   ld a,(cmd+2)
         jr nz,nxt
         ld a,(cmd+5)
         cp (iy+3)
+        jr nz,nxt
+        ld a,(sides)
+        cp 2
+        jr nz,found
+        ld a,(cmd+3)
+        cp (iy+1)
         jr z,found
 nxt:    call stored
         add hl,de
@@ -552,7 +610,7 @@ nxt:    call stored
 nx2:    ld de,8
         add iy,de
         djnz find
-        jr nosec
+        jp nosec
 ; DE = bytes this sector occupies in the image
 stored: ld a,(ext)
         or a
@@ -569,7 +627,10 @@ sz:     sla e
         dec a
         jr nz,sz
         ret
-found:  ld a,(iy+4)
+found:  ld a,(xmode)
+        cp 1
+        jp z,wfound
+        ld a,(iy+4)
         and #20
         ld (st1),a
         ld a,(iy+5)
@@ -658,6 +719,7 @@ ad2:    dec a
         jr nz,adc1
 go:     xor a
         ld (polls),a
+        ld (scanf),a
         ld (dptr),hl
         ld a,c
         ld (dptr+2),a
@@ -710,7 +772,10 @@ nb2:    ld hl,(dpos)
         pop de
 nb3:    ld a,e
         ret
-endsec: ld a,(st2)
+endsec: ld a,(rtrk)
+        or a
+        jp nz,rtadv
+        ld a,(st2)
         or a
         jr nz,finish                ; CRC error or control mark
 advance:ld a,(secr)
@@ -741,3 +806,460 @@ fin1:   ld hl,cmd+2
         ld (rbuf+2),a
         ld a,7
         jp result
+
+; ---- writing: changes live in the RAM copy of the image ----
+write:  ld a,1
+        ld (xmode),a
+        jp read
+scan:   ld a,3
+        ld (xmode),a
+        jp read
+; A = byte to store at image offset C:HL (preserves BC, HL)
+poke:   push hl
+        push bc
+        ld e,a
+        ld a,h
+        rlca
+        rlca
+        rlca
+        and 7
+        ld b,a
+        ld a,c
+        add a,a
+        add a,a
+        add a,a
+        or b
+        ld b,a
+        ld a,(ibase)
+        add a,b
+        defb #ED,#92,#56
+        ld a,h
+        and #1F
+        or #C0
+        ld h,a
+        ld (hl),e
+        ld a,(v_mmu)
+        defb #ED,#92,#56
+        ld a,e
+        pop bc
+        pop hl
+        ret
+; sector IY found, data at C:HL
+wfound: push hl
+        push bc
+        ld (iy+4),0                 ; rewriting clears errors
+        ld a,(cmd)
+        and #1F
+        cp 9
+        ld a,0
+        jr nz,wf1
+        ld a,#40                    ; write deleted data
+wf1:    ld (iy+5),a
+        call trkbase
+        push iy
+        pop de
+        ld d,0                      ; E = offset of entry in Track-Info
+        ld a,e
+        add a,4
+        ld e,a
+        add hl,de
+        jr nc,wf2
+        inc c
+wf2:    ld a,(iy+4)
+        call poke
+        inc hl
+        ld a,(iy+5)
+        call poke
+        pop bc
+        pop hl
+        ld (dptr),hl
+        ld a,c
+        ld (dptr+2),a
+        ld a,(cmd+5)
+        call size
+        ld (dleft),de
+        ld (wsize),de
+        ld a,#FF
+        ld (dstore),a
+        ld (dstore+1),a
+        ld a,1
+        ld (ncopy),a
+        call stored                 ; DE = bytes in the image
+        ld hl,(wsize)
+        or a
+        sbc hl,de
+        jr z,wgo
+        jr c,wmany
+        ld (dstore),de              ; short sector: drop the excess
+        jr wgo
+wmany:  ld hl,(wsize)               ; weak copies: write them all
+        ld b,0
+wm1:    ld a,d
+        or e
+        jr z,wm2
+        ex de,hl
+        or a
+        sbc hl,de
+        ex de,hl
+        jr c,wm2
+        inc b
+        jr wm1
+wm2:    ld a,b
+        ld (ncopy),a
+wgo:    xor a
+        ld (polls),a
+        ld (st1),a
+        ld (st2),a
+        ld l,a
+        ld h,a
+        ld (dpos),hl
+        inc a
+        ld (fphase),a
+        ret
+
+; byte E from the CPU during execution
+execw:  xor a
+        ld (polls),a
+        ld a,(xmode)
+        cp 1
+        jr z,wbyte
+        cp 2
+        jp z,fbyte
+        cp 3
+        jp z,sbyte
+        ret
+wbyte:  ld hl,(dpos)
+        ld bc,(dstore)
+        or a
+        sbc hl,bc
+        jr nc,wskip
+        ld hl,(dptr)
+        ld a,(dptr+2)
+        ld c,a
+        ld a,(ncopy)
+        ld b,a
+wc:     ld a,e
+        call poke
+        ld a,e
+        push de
+        ld de,(wsize)
+        add hl,de
+        pop de
+        jr nc,wc2
+        inc c
+wc2:    djnz wc
+wskip:  call step
+        ret nz
+        jp advance
+; move on one byte; Z when the sector is complete
+step:   ld hl,dptr
+        inc (hl)
+        jr nz,st_a
+        inc hl
+        inc (hl)
+        jr nz,st_a
+        inc hl
+        inc (hl)
+st_a:   ld hl,(dpos)
+        inc hl
+        ld (dpos),hl
+        ld hl,(dleft)
+        dec hl
+        ld (dleft),hl
+        ld a,h
+        or l
+        ret
+
+; ---- scan: compare the disk with bytes from the CPU ----
+sbyte:  push de
+        ld d,0
+        ld hl,(dpos)
+        ld bc,(dstore)
+        or a
+        sbc hl,bc
+        jr nc,sb1
+        ld hl,(dptr)
+        ld a,(dptr+2)
+        ld c,a
+        call peek
+        ld d,a
+sb1:    ld a,d
+        pop hl                      ; L = CPU byte
+        ld e,l
+        cp #FF
+        jr z,sbok
+        ld b,a                      ; B = disk byte
+        ld a,e
+        cp #FF
+        jr z,sbok
+        ld a,b
+        cp e
+        jr z,sbok
+        ld hl,scanf
+        set 0,(hl)
+        ld a,(cmd)
+        and #1F
+        cp #11
+        jr z,sbno
+        cp #19
+        ld a,b
+        jr nz,sbhi
+        cp e                        ; low or equal
+        jr c,sbok
+        jr sbno
+sbhi:   cp e                        ; high or equal
+        jr nc,sbok
+sbno:   ld hl,scanf
+        set 1,(hl)
+sbok:   call step
+        ret nz
+        ld a,(scanf)
+        bit 1,a
+        jr nz,smiss
+        bit 0,a
+        ld a,0
+        jr nz,shit
+        ld a,8                      ; equal hit
+shit:   ld hl,st2
+        or (hl)
+        ld (hl),a
+        xor a
+        ld (st1),a
+        jr sres
+smiss:  ld a,(cmd+8)                ; STP
+        ld hl,secr
+        add a,(hl)
+        ld hl,cmd+6
+        cp (hl)
+        jr z,snext
+        jr nc,sfail
+snext:  ld (secr),a
+        jp start
+sfail:  ld a,4                      ; scan not satisfied
+        ld (st2),a
+        ld a,#80
+        ld (st1),a
+        ld a,#40
+        jr sres2
+sres:   xor a
+sres2:  ld b,a
+        ld a,(secr)
+        ld (cmd+4),a
+        ld a,b
+        ld hl,cmd+2
+        jp res7
+
+; ---- read track: sectors in the order they lie on the disk ----
+rdtrk:  call loadtib
+        jp c,notrk
+        ld a,1
+        ld (rtrk),a
+        xor a
+        ld (sidx),a
+        ld (errs1),a
+        ld (errs2),a
+        ld a,(cmd+4)
+        ld (secr),a
+        ld a,(cmd+6)                ; EOT = number of sectors
+        ld (rcnt),a
+rtnext: ld a,(rcnt)
+        or a
+        jp z,rtend
+        ld a,(sidx)
+        ld hl,tib+21
+        cp (hl)
+        jp nc,rtend
+        ld iy,tib+24
+        call trkbase
+        inc h
+        jr nz,rt1
+        inc c
+rt1:    ld a,(sidx)
+        or a
+        jr z,rt3
+        ld b,a
+rt2:    call stored
+        add hl,de
+        jr nc,rt2a
+        inc c
+rt2a:   ld de,8
+        add iy,de
+        djnz rt2
+rt3:    ld a,(cmd+2)
+        cp (iy+0)
+        jr nz,rtnd
+        ld a,(secr)
+        cp (iy+2)
+        jr nz,rtnd
+        ld a,(cmd+5)
+        cp (iy+3)
+        jr z,rt4
+rtnd:   ld a,(errs1)
+        or 4                        ; ID did not match
+        ld (errs1),a
+rt4:    ld a,(iy+4)
+        and #20
+        ld de,errs1
+        ex de,hl
+        or (hl)
+        ld (hl),a
+        ex de,hl
+        ld a,(iy+5)
+        and #60
+        ld de,errs2
+        ex de,hl
+        or (hl)
+        ld (hl),a
+        ex de,hl
+        ld a,(iy+5)
+        and #20
+        ld (st2),a
+        jp cm2
+rtadv:  ld hl,sidx
+        inc (hl)
+        ld hl,secr
+        inc (hl)
+        ld hl,rcnt
+        dec (hl)
+        jp rtnext
+rtend:  ld a,(errs1)
+        or #80
+        ld (st1),a
+        ld a,(errs2)
+        ld (st2),a
+        jp fin1
+
+; ---- format: may only reuse the space the track already has ----
+format: call loadtib
+        jp c,wprot
+        ld a,(cmd+3)                ; sectors per track
+        or a
+        jp z,wprot
+        cp 30
+        jp nc,wprot
+        add a,a
+        add a,a
+        ld (fneed),a
+        xor a
+        ld (fgot),a
+        ld (polls),a
+        ld a,2
+        ld (xmode),a
+        dec a
+        ld (fphase),a
+        ret
+fbyte:  ld a,(fgot)
+        ld l,a
+        ld h,fbuf/256
+        ld (hl),e
+        inc a
+        ld (fgot),a
+        ld hl,fneed
+        cp (hl)
+        ret nz
+        ld a,(cmd+2)                ; N
+        call size
+        ld (wsize),de
+        ld a,(cmd+3)
+        ld b,a
+        ld hl,0
+        ld c,0
+fm1:    add hl,de
+        jr nc,fm2
+        inc c
+fm2:    djnz fm1
+        ld a,c
+        or a
+        jp nz,wprot
+        ld (dleft),hl               ; total data bytes
+        ld a,(ext)                  ; DE = size of this track's block
+        or a
+        jr z,fstd
+        ld a,(trkn)
+        add a,#34
+        ld l,a
+        ld h,0
+        ld c,h
+        call peek
+        ld d,a
+        ld e,0
+        jr fchk
+fstd:   ld hl,#32
+        ld c,0
+        call peek
+        ld e,a
+        inc hl
+        call peek
+        ld d,a
+fchk:   ld hl,(dleft)
+        inc h                       ; plus the header
+        jp z,wprot
+        ex de,hl
+        or a
+        sbc hl,de
+        jp c,wprot                  ; new layout does not fit
+        ld a,(cmd+2)
+        ld (tib+20),a
+        ld a,(cmd+3)
+        ld (tib+21),a
+        ld b,a
+        ld a,(cmd+4)
+        ld (tib+22),a
+        ld a,(cmd+5)
+        ld (tib+23),a
+        ld hl,tib+24
+        ld de,fbuf
+fm3:    ex de,hl
+        push bc
+        ld bc,4
+        ldir                        ; C H R N
+        pop bc
+        ex de,hl
+        ld (hl),0
+        inc hl
+        ld (hl),0
+        inc hl
+        push de
+        ld de,(wsize)
+        ld (hl),e
+        inc hl
+        ld (hl),d
+        inc hl
+        pop de
+        djnz fm3
+        call trkbase
+        ld de,tib
+fm4:    ld a,(de)
+        push de
+        call poke
+        pop de
+        call inc24
+        inc de
+        ld a,d
+        cp (tib/256)+1
+        jr nz,fm4
+        ld de,(dleft)
+fm5:    ld a,(cmd+5)                ; filler byte
+        push de
+        call poke
+        pop de
+        call inc24
+        dec de
+        ld a,d
+        or e
+        jr nz,fm5
+        xor a
+        ld (st1),a
+        ld (st2),a
+        ld a,(fneed)
+        sub 4
+        ld l,a
+        ld h,fbuf/256
+        xor a
+        jp res7
+inc24:  inc hl
+        ld a,h
+        or l
+        ret nz
+        inc c
+        ret

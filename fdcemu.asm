@@ -267,12 +267,27 @@ parse:  push ix
 isext:  ld (hl),a
         ld (isx),a
         inc hl
+        push hl
+        ld de,-3                    ; descriptor byte #FB = sides
+        add hl,de
         ld a,(#C031)
-        cp 1
-        scf
-        ret nz                      ; single sided only
+        ld (hl),a
+        pop hl
+        dec a
+        cp 2
+        ccf
+        ret c                       ; 1 or 2 sides
         ld a,(#C030)
         cp 85
+        ccf
+        ret c
+        ld b,a
+        ld a,(#C031)
+        dec a
+        ld a,b
+        jr z,count
+        add a,a
+count:  cp 84                       ; table holds 83 tracks
         ccf
         ret c
         ld (hl),a

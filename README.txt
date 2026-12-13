@@ -11,7 +11,7 @@ Sides:   when a game asks you to turn the disk over, press the DRIVE button,
          then press a key. Press DRIVE again to go back. There is no on-screen
          confirmation. If the first name ends "A.dsk", the matching "B.dsk"
          is loaded automatically.
-Sizes:   one image up to 512K, or two sides up to 256K each.
+Sizes:   one image up to 512K, or two image files up to 256K each.
          The ROM defaults to c:/machines/next/plus3.rom (64K). Another can be
          given as the last argument; it must end ".rom". Quote spaces.
          Loading is slower than on a real +3.
@@ -25,9 +25,16 @@ After:   hard reset (F1) or power cycle; the ROMs, Multiface and DivMMC ROM
 Needs a core with I/O traps (NextRegs D8-DA, marked experimental).
 
 Supported: specify, sense drive, sense interrupt, recalibrate, seek, read ID,
-read data, read deleted data, CRC errors, deleted marks, weak sectors,
-oversized sectors, overrun.
-Not supported: writing/formatting (reports write protected), read track,
-scan, double sided images, drive B.
+read data, read deleted data, read track, write data, write deleted data,
+format track, the three scan commands, CRC errors, deleted marks, weak
+sectors, oversized sectors, overrun, double sided images.
+
+WRITES ARE NOT SAVED TO THE SD CARD. They change the copy in memory, so a game
+can save and reload during one session. A reset loses them.
+Format only works if the new layout fits in the space the track already has,
+and cannot format a track that is unformatted in the image.
+Double sided images are limited to 83 tracks in total and 512K, so 40 track
+disks work but 80 track (720K) disks do not.
+Drive B requests are served by the disk in the emulated drive.
 
 Build (pasmo):  pasmo drive.asm drive.bin ; pasmo handler.asm handler.bin ; pasmo fdcemu.asm FDCEMU
