@@ -1011,7 +1011,11 @@ plain:  pop bc
         ld hl,(dleft)
         srl h
         rr l
-        ld (noisy),hl
+        ld a,(cmd+5)
+        cp 2
+        jr nz,nz336
+        ld hl,336                   ; 512 byte weak sector: stable up to here
+nz336: ld (noisy),hl
         pop hl
         jr go
 copies: ld hl,(dleft)               ; several copies stored: rotate
