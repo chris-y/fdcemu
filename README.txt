@@ -1,10 +1,16 @@
 FDCEMU - +3 disk controller emulator for the ZX Spectrum Next (EXPERIMENTAL)
 Tested in a simulation only, never on a real Next or a Next emulator.
 
-Install: copy FDCEMU to /dot/ on the SD card.
-Use:     .fdcemu game.dsk plus3.rom
-         plus3.rom = the four Amstrad +3 ROMs joined in order 0,1,2,3 (64K).
-         Debian/Ubuntu package "spectrum-roms" has plus3-0.rom .. plus3-3.rom.
+Install: copy this folder to the SD card and run install.bas from the Browser.
+         (Or copy FDCEMU to c:/dot by hand.)
+Use:     .fdcemu game.dsk
+         The ROM defaults to c:/machines/next/plus3.rom (64K). To use another:
+         .fdcemu game.dsk other.rom      Quote names containing spaces.
+Browser: to add a menu entry for .dsk files (EXTEND mode on the file, then F),
+         add this line to c:/nextzxos/enBrowsext.cfg :
+
+         Fdcemu:f.dsk:cls:.fdcemu "|"
+
 After:   hard reset (F1) or power cycle; the ROMs and Multiface are replaced.
 
 Needs a core with I/O traps (NextRegs D8-DA, marked experimental).

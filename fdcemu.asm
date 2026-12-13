@@ -1,4 +1,4 @@
-; .fdcemu game.dsk plus3.rom
+; .fdcemu game.dsk [rom]
 F_OPEN  equ #9A
 F_CLOSE equ #9B
 F_READ  equ #9D
@@ -13,7 +13,12 @@ IMGPAGE equ 64
         jp c,usage
         ld de,name2
         call word
-        jp c,usage
+        jr nc,gotrom
+        ld hl,defrom
+        ld de,name2
+        ld bc,defend-defrom
+        ldir
+gotrom:
         di
         ld a,#56
         call rdreg
@@ -103,7 +108,7 @@ tnext:  inc ix
         ldir
         jp #8000
 
-; copy a filename from HL to DE
+; copy a filename (optionally quoted) from HL to DE. Carry = none
 word:   ld a,(hl)
         cp ' '
         jr nz,w1
@@ -112,15 +117,33 @@ word:   ld a,(hl)
 w1:     call isend
         scf
         ret z
-w2:     ld (de),a
+        ld c,' '                    ; terminator
+        cp '"'
+        jr nz,w2
+        ld c,a
+        inc hl
+w2:     ld b,127
+w3:     ld a,(hl)
+        cp c
+        jr z,w5
+        or a
+        jr z,w6
+        cp 13
+        jr z,w6
+        cp ':'
+        jr nz,w4
+        ld a,c
+        cp '"'                      ; ':' is part of a quoted path
+        ld a,':'
+        jr nz,w6
+w4:     ld (de),a
         inc de
         inc hl
-        ld a,(hl)
-        cp ' '
-        jr z,w3
-        call isend
-        jr nz,w2
-w3:     xor a
+        djnz w3
+        scf                         ; name too long
+        ret
+w5:     inc hl                      ; step over space or closing quote
+w6:     xor a
         ld (de),a
         ret
 isend:  or a
@@ -189,7 +212,9 @@ pr:     ld a,(hl)
         rst #10
         inc hl
         jr pr
-m1:     defb ".fdcemu game.dsk plus3.rom",13,0
+m1:     defb ".fdcemu game.dsk [rom]",13,0
+defrom: defb "c:/machines/next/plus3.rom",0
+defend:
 m2:     defb "Can't read file",13,0
 m3:     defb "ROM file must be 64K",13,0
 m4:     defb "Unsupported DSK",13,0
