@@ -26,6 +26,8 @@ fdkind  equ #215C       ; 0 = INI, 1 = IN A,(C)
 lret    equ #215D
 lop     equ #215F
 plain_n equ #2160
+curside equ #2162       ; 0 = side A, 1 = side B
+under   equ #2170       ; screen bytes beneath the note (54)
 s_af    equ #27FE       ; short path stack frame
 s_hl    equ #27FA
 fbuf    equ #2300       ; CHRN list while formatting
@@ -323,10 +325,9 @@ spd:    defb #ED,#92,#07
         ld sp,(v_sp)
         retn                        ; also pages the Multiface out
 
-; NMI button: swap sides
+; NMI button: swap sides and say which one is now in the drive
 button: call swapd
-        xor a
-        ld (fphase),a
+        call note
         jp exit
 swapd:  ld a,(altdsk+#FE)           ; no second disk?
         or a
@@ -345,7 +346,94 @@ swap:   ld c,(hl)
         xor a
         ld (cmdn),a
         ld (idx),a
+        ld (fphase),a               ; only a real swap aborts a command
+        ld hl,curside
+        ld a,(hl)
+        xor 1
+        ld (hl),a
         ret
+
+; show "SIDE x" mid screen for about a second, then put the screen back
+note:   ld a,#69
+        call rdreg
+        bit 6,a                     ; shadow screen on display?
+        ld a,10                     ; bank 5
+        jr z,nt1
+        ld a,14                     ; bank 7
+nt1:    defb #ED,#92,#56
+        ld hl,#C86D                 ; row 11, column 13
+        ld de,under
+        ld b,8
+nt2:    push bc
+        push hl
+        ld bc,6
+        ldir
+        pop hl
+        pop bc
+        inc h
+        djnz nt2
+        ld hl,#D96D                 ; attributes
+        ld bc,6
+        ldir
+        ld hl,font                  ; "SIDE " then A or B
+        ld de,#C86D
+        ld b,5
+nt3:    call glyph
+        djnz nt3
+        ld a,(curside)
+        or a
+        jr z,nt4
+        ld hl,font+48
+nt4:    call glyph
+        ld hl,#D96D
+        ld b,6
+nt5:    ld (hl),#47                 ; bright white on black
+        inc hl
+        djnz nt5
+        ld d,16
+nt6:    ld bc,0
+nt7:    dec bc
+        ld a,b
+        or c
+        jr nz,nt7
+        dec d
+        jr nz,nt6
+        ld hl,under
+        ld de,#C86D
+        ld b,8
+nt8:    push bc
+        push de
+        ld bc,6
+        ldir
+        pop de
+        pop bc
+        inc d
+        djnz nt8
+        ld de,#D96D
+        ld bc,6
+        ldir
+        ld a,(v_mmu)
+        defb #ED,#92,#56
+        ret
+; draw the 8 byte glyph at HL to screen DE; move both on
+glyph:  push de
+        ld c,8
+gl1:    ld a,(hl)
+        ld (de),a
+        inc hl
+        inc d
+        dec c
+        jr nz,gl1
+        pop de
+        inc de
+        ret
+font:   defb #00,#3C,#40,#3C,#02,#42,#3C,#00     ; S
+        defb #00,#3E,#08,#08,#08,#08,#3E,#00     ; I
+        defb #00,#78,#44,#42,#42,#44,#78,#00     ; D
+        defb #00,#7E,#40,#7C,#40,#40,#7E,#00     ; E
+        defb #00,#00,#00,#00,#00,#00,#00,#00     ; space
+        defb #00,#3C,#42,#42,#7E,#42,#42,#00     ; A
+        defb #00,#7C,#42,#7C,#42,#42,#7C,#00     ; B
 
 ; account for bytes supplied by the short path
 sync:   ld hl,(fstart)

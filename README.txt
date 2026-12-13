@@ -8,8 +8,8 @@ Use:     .fdcemu game.dsk
          .fdcemu sidea.dsk sideb.dsk
          The +3 start-up menu appears: press ENTER on "Loader".
 Sides:   when a game asks you to turn the disk over, press the NMI button,
-         then press a key. Press NMI again to go back. There is no on-screen
-         confirmation. If the first name ends "A.dsk", the matching "B.dsk"
+         then press a key. Press NMI again to go back. "SIDE A" or "SIDE B"
+         shows for a second to confirm. If the first name ends "A.dsk", the matching "B.dsk"
          is loaded automatically.
 Sizes:   one image up to 512K, or two image files up to 256K each.
          The ROM defaults to c:/machines/next/plus3.rom (64K). Another can be
