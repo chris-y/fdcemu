@@ -86,17 +86,9 @@ tnext:  inc ix
         inc ix
         inc ix
         djnz tl
-; boot sector = first sector stored on track 0 (offset 512)
-        ld hl,#C200
-        ld de,bootbuf-reloc+#8000
-        push de
         ld hl,reloc
         ld de,#8000
         ld bc,relend-reloc
-        ldir
-        pop de
-        ld hl,#C200
-        ld bc,512
         ldir
         ld hl,vars
         ld de,varsbuf-reloc+#8000
@@ -282,12 +274,11 @@ roml:   ld a,e
         xor a
         out (c),a
         ld bc,#7FFD
-        ld a,3
-        out (c),a
-        ld hl,bootbuf-reloc+#8000
-        ld de,#FE00
-        ld bc,512
-        ldir
+        out (c),a                   ; ROM 0, RAM page 0
+        defb #ED,#91,#8C,0          ; no alternate ROM
+        defb #ED,#91,#15,0          ; sprites off
+        defb #ED,#91,#69,0          ; layer 2 off
+        defb #ED,#91,#6B,0          ; tilemap off
         ld a,#06
         ld bc,#243B
         out (c),a
@@ -298,11 +289,11 @@ roml:   ld a,e
         defb #ED,#91,#C0,8          ; stackless NMI
         defb #ED,#91,#D8,1          ; trap +3 FDC ports
         defb #ED,#91,#07,0          ; 3.5MHz
-        ld sp,#FE00
-        im 1
-        jp #FE10
-bootbuf: equ $
-varsbuf: equ bootbuf+512
+        im 0
+        xor a
+        ld i,a
+        jp 0                        ; start the +3: choose "Loader"
+varsbuf: equ $
 hbuf:    equ varsbuf+#140
 relend:
 handler: incbin "handler.bin"

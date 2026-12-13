@@ -1,5 +1,8 @@
 ; uPD765 emulator, runs from Multiface ROM (0000) with workspace in MF RAM (2000)
 IMGPAGE equ 64
+ROMPAGE equ 56
+dstore  equ #2035
+v_iy    equ #2037
 v_sp    equ #2000
 v_af    equ #2002
 v_bc    equ #2004
@@ -41,6 +44,7 @@ nmi:    ld (v_sp),sp
         ld (v_r),a
         pop af
         push af
+        ld (v_iy),iy
         ld (v_bc),bc
         ld (v_de),de
         ld (v_hl),hl
@@ -111,11 +115,12 @@ exit:   ld a,(v_spd)
         out (c),a
         ld a,(v_r)                  ; hide our effect on R
         ld b,a
-        sub 19
+        sub 21
         xor b
         and #7F
         xor b
         ld r,a
+        ld iy,(v_iy)
         ld bc,(v_bc)
         ld de,(v_de)
         ld hl,(v_af)
@@ -139,24 +144,23 @@ patch:  ld e,a
         ld a,#C3
         call rdreg
         ld h,a                      ; HL = return address
-        ld a,h
-        cp #40
-        ret c                       ; code in ROM: not visible from here
         push hl
         dec hl
-        ld d,(hl)                   ; second opcode byte
+        call codeb
+        ld d,a                      ; second opcode byte
         dec hl
-        ld a,(hl)
+        call codeb
         pop hl
         cp #ED
         jr z,isED
         cp #DB                      ; IN A,(n)
-        jr z,setA
-        ld a,(hl)                   ; INIR/INDR still repeating
+        jp z,setA
+        call codeb                  ; INIR/INDR still repeating
         cp #ED
         ret nz
         inc hl
-        ld d,(hl)
+        call codeb
+        ld d,a
 isED:   ld a,d
         and #E7
         cp #A2                      ; INI IND INIR INDR
@@ -201,8 +205,55 @@ block:  ld hl,(v_hl)
 down:   inc hl
 store:  ld a,h
         cp #40
-        ret c
+        jr c,lowst
         ld (hl),e
+        ret
+lowst:  ld a,#8E                    ; only all-RAM modes are writable
+        call rdreg
+        bit 2,a
+        ret z
+        call maplow
+        ld (hl),e
+        jr unmap
+; A = byte the Z80 sees at HL (the Multiface hides 0000-3FFF)
+codeb:  ld a,h
+        cp #40
+        jr nc,direct
+        push hl
+        push bc
+        call maplow
+        ld b,(hl)
+        call unmap
+        ld a,b
+        pop bc
+        pop hl
+        ret
+direct: ld a,(hl)
+        ret
+; map whatever is behind low address HL at C000, adjust HL
+maplow: ld a,#8E
+        call rdreg
+        bit 2,a
+        jr z,isrom
+        and 3                       ; all-RAM: bank 0 or 4 at the bottom
+        ld a,0
+        jr z,half
+        ld a,8
+        jr half
+isrom:  and 3
+        add a,a
+        add a,ROMPAGE
+half:   bit 5,h
+        jr z,map1
+        inc a
+map1:   defb #ED,#92,#56
+        ld a,h
+        and #1F
+        or #C0
+        ld h,a
+        ret
+unmap:  ld a,(v_mmu)
+        defb #ED,#92,#56
         ret
 regtab: defb 5,4,7,6,9,8            ; low bytes of B C D E H L
 
@@ -492,6 +543,8 @@ cm2:    push hl
         ld a,#FF
         ld (noisy+1),a
         ld (noisy),a
+        ld (dstore),a
+        ld (dstore+1),a
         ld hl,weak
         inc (hl)
         call stored                 ; DE = stored length
@@ -500,12 +553,15 @@ cm2:    push hl
         sbc hl,de
         jr z,plain
         jr c,copies
-        ld (dleft),de               ; short sector in image
+        ld (dstore),de              ; short sector: pad to full size
 plain:  pop bc
         pop hl
         ld a,(st2)
         and #20
         jr z,go
+        ld a,(cmd+5)
+        cp 6                        ; 8K sectors hold real data
+        jr nc,go
         push hl
         ld hl,(dleft)
         srl h
@@ -551,6 +607,12 @@ go:     ld (dptr),hl
         ret
 
 nextbyte:
+        ld hl,(dpos)
+        ld bc,(dstore)
+        or a
+        sbc hl,bc
+        ld e,0
+        jr nc,nb1
         ld hl,(dptr)
         ld a,(dptr+2)
         ld c,a
