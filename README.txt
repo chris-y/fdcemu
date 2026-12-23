@@ -4,8 +4,11 @@ been tested in a simulation.
 
 Install: copy this folder to the SD card and run install.bas from the Browser.
          (Or copy FDCEMU to c:/dot by hand.)
-Use:     .fdcemu game.dsk
+Use:     .fdcemu                  (opens the file browser to pick a .dsk)
+         .fdcemu game.dsk
          .fdcemu sidea.dsk sideb.dsk
+         In the browser, ENTER chooses a .dsk and SPACE cancels. It works
+         under NextZXOS only.
          The +3 start-up menu appears: press ENTER on "Loader".
 Sides:   when a game asks you to turn the disk over, press the NMI button,
          then press a key. Press NMI again to go back. "SIDE A" or "SIDE B"

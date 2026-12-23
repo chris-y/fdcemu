@@ -8,10 +8,10 @@ BPAGE   equ 64
         org #2000
         ld a,h
         or l
-        jp z,usage
+        jp z,browse                 ; no arguments: pick a disk
         ld de,name1
         call word
-        jp c,usage
+        jp c,browse
         ld de,name2
         call word
         jr c,defr                   ; nothing more
@@ -318,6 +318,81 @@ tnext:  inc ix
         djnz tl
         or a
         ret
+; ---- no arguments: choose the disk with the NextZXOS file browser ----
+browse: ld bc,128                   ; workspace for the browser's tables
+        rst #18
+        defw #0030                  ; BC_SPACES
+        push hl
+        or a
+        sbc hl,de
+        pop hl
+        jr c,bs1                    ; HL is the lower end
+        ex de,hl
+bs1:    ld (wsp),hl                 ; HL = first byte
+        ld d,h
+        ld e,l
+        ld hl,ftypes
+        ld bc,ftend-ftypes
+        ldir
+        ld hl,(wsp)
+        ld de,8
+        add hl,de
+        ex de,hl                    ; DE = help text
+        ld hl,helptx
+        ld bc,helpend-helptx
+        ldir
+        ld hl,(wsp)
+        ld de,(wsp)
+        ld bc,8
+        add hl,bc                   ; HL = help text again
+        ex de,hl                    ; DE = help text, HL = file types
+        exx                         ; entry parameters go in the alternates
+        ld de,#01BA                 ; IDE_BROWSER
+        ld c,7                      ; with RAM 7 at the top
+        xor a                       ; no copy/rename/erase
+        rst 8
+        defb #94                    ; M_P3DOS
+        jr nc,bserr
+        jr nz,bscancel              ; SPACE or BREAK
+; DE = long filename in RAM 7: copy it, mapping RAM 7 for a moment
+        push de
+        ld a,#56
+        call rdreg
+        ld (oldmmu),a
+        ld a,#57
+        call rdreg
+        ld (oldmmu7),a
+        defb #ED,#91,#56,14
+        defb #ED,#91,#57,15
+        pop hl
+        ld de,name1
+        ld b,127
+bs2:    ld a,(hl)
+        cp #FF
+        jr z,bs3
+        ld (de),a
+        inc hl
+        inc de
+        djnz bs2
+bs3:    xor a
+        ld (de),a
+        ld a,(oldmmu)
+        defb #ED,#92,#56
+        ld a,(oldmmu7)
+        defb #ED,#92,#57
+        jp defr                     ; default ROM, side B guessed as usual
+bscancel:
+        xor a                       ; success: back to BASIC
+        ret
+bserr:  ld hl,m5
+        jp print
+ftypes: defb 4
+        defm "DSK:"
+        defb #FF
+ftend:  defb 0,0
+helptx: defm "ENTER: use disk   SPACE: cancel"
+        defb #FF
+helpend:
 usage:  ld hl,m1
         jr print
 ferr:   ld hl,m2
@@ -340,7 +415,10 @@ defend:
 m2:     defb "Can't read file or too big",13,0
 m3:     defb "ROM file must be 64K",13,0
 m4:     defb "Unsupported DSK",13,0
+m5:     defb "Disk browser unavailable",13,0
 handle: defb 0
+wsp:    defw 0
+oldmmu7: defb 0
 pages:  defb 0
 oldmmu: defb 0
 name1:  defs 128
