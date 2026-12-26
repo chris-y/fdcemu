@@ -1,43 +1,56 @@
-FDCEMU - +3 disk controller emulator for the ZX Spectrum Next (EXPERIMENTAL)
-Earlier versions have run games on a real Next. The latest changes have only
-been tested in a simulation.
+FDCEMU - +3 disk controller emulation for the ZX Spectrum Next (EXPERIMENTAL)
 
-Install: copy this folder to the SD card and run install.bas from the Browser.
-         (Or copy FDCEMU to c:/dot by hand.)
-Use:     .fdcemu                  (opens the file browser to pick a .dsk)
-         .fdcemu game.dsk
-         .fdcemu sidea.dsk sideb.dsk
-         In the browser, ENTER chooses a .dsk and SPACE cancels. It works
-         under NextZXOS only.
-         The +3 start-up menu appears: press ENTER on "Loader".
-Sides:   when a game asks you to turn the disk over, press the NMI button,
-         then press a key. Press NMI again to go back. "SIDE A" or "SIDE B"
-         shows for a second to confirm. If the first name ends "A.dsk", the matching "B.dsk"
-         is loaded automatically.
-Sizes:   one image up to 512K, or two image files up to 256K each.
-         The ROM defaults to c:/machines/next/plus3.rom (64K). Another can be
-         given as the last argument; it must end ".rom". Quote spaces.
-         Loading is slower than on a real +3.
-Browser: add this line to c:/nextzxos/enBrowsext.cfg :
+Runs +3 disk images (.dsk), including copy protected ones, by trapping the
++3 disk controller ports with the Next's I/O trap feature.
 
-         FDCEmu:f.dsk:<cls:.fdcemu "|"
+Install: copy this folder to the SD card and run install.bas from the Browser
+         (or copy FDCEMU, FDCNEXT and FDCSAVE to c:/dot by hand).
 
-After:   hard reset (F1) or power cycle; the ROMs and Multiface are
-         replaced.
+TWO WAYS TO RUN A DISK
+.fdcemu   Uses the Amstrad +3 ROMs (c:/machines/next/plus3.rom, 64K).
+          Most compatible. Replaces the Next ROMs until a HARD reset.
+            .fdcemu                 pick a .dsk in the file browser
+            .fdcemu game.dsk
+            .fdcemu sidea.dsk sideb.dsk
+          Then press ENTER on "Loader" in the +3 start-up menu.
+          Disk swap: press the NMI button, then a key. "SIDE A" / "SIDE B"
+          shows for a second. If the name ends "A.dsk", "B.dsk" is loaded too.
+.fdcnext  EXPERIMENTAL. Keeps NextZXOS: its NMI menu works, and a soft reset
+          takes you back to NextZXOS.
+            .fdcnext game.dsk [sideb.dsk]     (or no name: file browser)
+          Starts the disk directly (no start-up menu). Only direct-boot
+          loaders work: anything that needs +3 ROM code or bytes (+3DOS
+          loading, Speedlock-style protection that reads the ROM) will not.
+          Disk swap: hold CAPS SHIFT + SYMBOL SHIFT when the game starts its
+          next disk command (the NMI button belongs to NextZXOS here).
+          The DivMMC is switched off while the game runs, so NextZXOS' NMI
+          menu cannot save snapshots; "Reset" works.
+          It patches the NextZXOS Multiface ROM in memory, only if the ROM is
+          the version it was written for. A hard reset undoes it.
 
-Needs a core with I/O traps (NextRegs D8-DA, marked experimental).
+SAVING
+Writes (game saves, formats) change the copy in memory only. To keep them:
+  .fdcnext:  soft reset (NMI menu, Reset), then run   .fdcsave
+  .fdcemu:   HARD reset, then run   .fdcsave
+.fdcsave writes the disk(s) back. The first time it renames the original to
+"<name>.dsk.bak" and writes your session under the original name; later saves
+leave that first .bak alone. .fdcsave "other.dsk" writes side A under that name.
+Whether the disk memory survives a reset is not known - if .fdcsave says
+"Nothing left in memory", it did not.
 
-Supported: specify, sense drive, sense interrupt, recalibrate, seek, read ID,
-read data, read deleted data, read track, write data, write deleted data,
-format track, the three scan commands, CRC errors, deleted marks, weak
-sectors, oversized sectors, overrun, double sided images.
+FILE BROWSER
+Add to c:/nextzxos/enBrowsext.cfg:   FDCEmu:f.dsk:<cls:.fdcemu "|"
 
-WRITES ARE NOT SAVED TO THE SD CARD. They change the copy in memory, so a game
-can save and reload during one session. A reset loses them.
-Format only works if the new layout fits in the space the track already has,
-and cannot format a track that is unformatted in the image.
-Double sided images are limited to 83 tracks in total and 512K, so 40 track
-disks work but 80 track (720K) disks do not.
-Drive B requests are served by the disk in the emulated drive.
+LIMITS
+One image up to 512K, or two image files up to 256K each (double sided images
+up to 83 tracks in total). Writing, formatting (only if the new layout fits the
+track), read track, scan, overrun, weak/deleted/oversize sectors are supported.
+If a file cannot be opened the command shows the file, the error code (5 = not
+found) and waits for a key.
 
-Build (pasmo):  pasmo handler.asm handler.bin ; pasmo fdcemu.asm FDCEMU
+Everything here was tested in a simulation. .fdcemu has run games on a real
+Next; .fdcnext and the saving have not.
+
+Build (pasmo): pasmo handler.asm handler.bin ; pasmo handler_n.asm handler_n.bin
+ ; pasmo stubA.asm stubA.bin ; pasmo stubB.asm stubB.bin
+ ; pasmo fdcemu.asm FDCEMU ; pasmo fdcnext.asm FDCNEXT ; pasmo fdcsave.asm FDCSAVE

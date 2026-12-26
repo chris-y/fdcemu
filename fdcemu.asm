@@ -5,6 +5,7 @@ F_READ  equ #9D
 ROMPAGE equ 24
 IMGPAGE equ 32
 BPAGE   equ 64
+HDRPAGE equ 22
         org #2000
         ld a,h
         or l
@@ -39,11 +40,32 @@ args:
         call rdreg
         ld (oldmmu),a
         ei
-        ld hl,name1
+load1:  ld hl,name1
         ld d,IMGPAGE
         ld e,64
         call loadfile
-        jp c,ferr
+        jr nc,load1ok
+        ld a,(browsed)
+        or a
+        jp z,ferr
+        xor a
+        ld (browsed),a              ; one retry, with the short name
+        ld hl,names
+        ld de,name1
+        ld bc,128
+        ldir
+        jr load1
+load1ok:
+        ld hl,flen                  ; remember side A for .fdcsave
+        ld de,hdr+17
+        ld bc,3
+        ldir
+        ld hl,name1
+        ld de,hdr+20
+        ld bc,128
+        ldir
+        ld a,IMGPAGE
+        ld (hdr+16),a
         ld a,(pages)
         cp 33
         jr nc,big                   ; one large image fills both slots
@@ -65,6 +87,16 @@ loadb:  ld hl,nameb
         jp c,ferr
 haveb:  ld a,1
         ld (twosides),a
+        ld hl,flen
+        ld de,hdr+16+148+1
+        ld bc,3
+        ldir
+        ld hl,nameb
+        ld de,hdr+16+148+4
+        ld bc,128
+        ldir
+        ld a,BPAGE
+        ld (hdr+16+148),a
         jr noside
 big:    ld a,(nameb)
         or a
@@ -91,6 +123,23 @@ noside:
         call parse
         jp c,derr
 one:
+        ld a,'F'                    ; leave a note for .fdcsave in a spare page
+        ld (hdr),a
+        ld a,'D'
+        ld (hdr+1),a
+        ld a,'C'
+        ld (hdr+2),a
+        ld a,'E'
+        ld (hdr+3),a
+        ld a,(twosides)
+        inc a
+        ld (hdr+4),a
+        ld a,HDRPAGE
+        defb #ED,#92,#56
+        ld hl,hdr
+        ld de,#C000
+        ld bc,320
+        ldir
         ld hl,reloc
         ld de,#8000
         ld bc,relend-reloc
@@ -151,14 +200,23 @@ isend:  or a
         ret
 ; load file HL into 8K pages D.., at most E pages
 loadfile:
+        ld (lastn),hl
+        xor a
+        ld (errc),a
+        ld (flen),a
+        ld (flen+1),a
+        ld (flen+2),a
         push de
         ld a,'*'
         ld b,1
         rst 8
         defb F_OPEN
         pop de
-        ret c
-        ld (handle),a
+        jr nc,lopen
+        ld (errc),a
+        scf
+        ret
+lopen:  ld (handle),a
         xor a
         ld (pages),a
 lf:     ld a,d
@@ -170,11 +228,20 @@ lf:     ld a,d
         rst 8
         defb F_READ
         pop de
-        jr c,lfx
-        ld a,b
+        jr nc,lfr1
+        ld (errc),a
+        scf
+        jr lfx
+lfr1:   ld a,b
         or c
         jr z,lfok
-        ld hl,pages
+        ld hl,(flen)
+        add hl,bc
+        ld (flen),hl
+        jr nc,lfa
+        ld hl,flen+2
+        inc (hl)
+lfa:    ld hl,pages
         inc (hl)
         inc d
         dec e
@@ -187,8 +254,11 @@ lf:     ld a,d
         jr c,lfx
         ld a,b
         or c
+        jr z,lfok
+        ld a,255                    ; more data than fits
+        ld (errc),a
         scf
-        jr nz,lfx
+        jr lfx
 lfok:   or a
 lfx:    push af
         ld a,(handle)
@@ -354,7 +424,8 @@ bs1:    ld (wsp),hl                 ; HL = first byte
         defb #94                    ; M_P3DOS
         jr nc,bserr
         jr nz,bscancel              ; SPACE or BREAK
-; DE = long filename in RAM 7: copy it, mapping RAM 7 for a moment
+; DE = long filename, HL = short one, both in RAM 7: copy them
+        push hl
         push de
         ld a,#56
         call rdreg
@@ -366,21 +437,31 @@ bs1:    ld (wsp),hl                 ; HL = first byte
         defb #ED,#91,#57,15
         pop hl
         ld de,name1
-        ld b,127
-bs2:    ld a,(hl)
-        cp #FF
-        jr z,bs3
-        ld (de),a
-        inc hl
-        inc de
-        djnz bs2
-bs3:    xor a
-        ld (de),a
+        call cpname
+        pop hl
+        ld de,names
+        call cpname
+        ld a,1
+        ld (browsed),a
+        ld (wasbr),a
         ld a,(oldmmu)
         defb #ED,#92,#56
         ld a,(oldmmu7)
         defb #ED,#92,#57
         jp defr                     ; default ROM, side B guessed as usual
+cpname: ld b,127                    ; copy to $FF or 0, make it a C string
+cp1:    ld a,(hl)
+        cp #FF
+        jr z,cp2
+        or a
+        jr z,cp2
+        ld (de),a
+        inc hl
+        inc de
+        djnz cp1
+cp2:    xor a
+        ld (de),a
+        ret
 bscancel:
         xor a                       ; success: back to BASIC
         ret
@@ -394,15 +475,91 @@ helptx: defm "ENTER: use disk   SPACE: cancel"
         defb #FF
 helpend:
 usage:  ld hl,m1
-        jr print
-ferr:   ld hl,m2
-        jr print
+        jp print
+ferr:   ld a,(oldmmu)               ; leave the MMU as we found it
+        defb #ED,#92,#56
+        call prepscr
+        ld a,(errc)
+        cp 255
+        ld hl,m8
+        jr z,fe1
+        ld hl,m2
+fe1:    call pr
+        ld hl,(lastn)               ; which file, and why
+        call pr
+        ld a,13
+        rst #10
+        ld hl,m6
+        call pr
+        ld a,(errc)
+        call prnum
+        ld a,13
+        rst #10
+        ld a,(wasbr)
+        or a
+        jr z,ferr9
+        ld hl,m7                    ; browsed: show where esxDOS thinks we are
+        call pr
+        ld a,'*'
+        ld hl,cwdbuf
+        rst 8
+        defb #A8                    ; F_GETCWD
+        ld hl,cwdbuf
+        call pr
+        ld a,13
+        rst #10
+ferr9:  call waitkey
+        ei
+        xor a
+        ret
+; clear the screen and select the main window, so messages are all visible
+prepscr:ld a,2
+        rst #18
+        defw #1601                  ; CHAN_OPEN
+        rst #18
+        defw #0D6B                  ; CLS
+        ret
+waitkey:ld hl,m9
+        call pr
+wk1:    xor a
+        in a,(#FE)
+        cpl
+        and 31
+        jr nz,wk1                   ; let go first
+wk2:    xor a
+        in a,(#FE)
+        cpl
+        and 31
+        jr z,wk2
+        ret
+prnum:  ld b,100
+        call pd
+        ld b,10
+        call pd
+        add a,'0'
+        rst #10
+        ret
+pd:     ld c,'0'-1
+pd1:    inc c
+        sub b
+        jr nc,pd1
+        add a,b
+        push af
+        ld a,c
+        rst #10
+        pop af
+        ret
 rerr:   ld hl,m3
         jr print
 derr:   ld a,(oldmmu)
         defb #ED,#92,#56
         ld hl,m4
-print:  ei
+print:  call prepscr
+        call pr
+        call waitkey
+        ei
+        xor a
+        ret
 pr:     ld a,(hl)
         or a
         ret z                       ; A=0, carry clear: back to BASIC
@@ -412,11 +569,23 @@ pr:     ld a,(hl)
 m1:     defb ".fdcemu a.dsk [b.dsk] [rom]",13,0
 defrom: defb "c:/machines/next/plus3.rom",0
 defend:
-m2:     defb "Can't read file or too big",13,0
+m2:     defb "Can't read file: ",0
+m8:     defb "File too big (512K max): ",0
+m9:     defb 13,"Press a key",0
+m6:     defb "Error ",0
+m7:     defb "Folder: ",0
 m3:     defb "ROM file must be 64K",13,0
 m4:     defb "Unsupported DSK",13,0
 m5:     defb "Disk browser unavailable",13,0
 handle: defb 0
+browsed: defb 0
+wasbr:  defb 0
+errc:   defb 0
+lastn:  defw 0
+flen:   defs 3
+hdr:    defs 320
+names:  defs 128
+cwdbuf: defs 256
 wsp:    defw 0
 oldmmu7: defb 0
 pages:  defb 0
