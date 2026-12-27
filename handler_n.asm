@@ -1,8 +1,7 @@
 ; uPD765 emulator, runs from Multiface ROM (0000) with workspace in MF RAM (2000)
 ROMPAGE equ 24
-MFSP    equ #3FB1       ; game SP as saved by the stub
-TAIL    equ #1951       ; in the Multiface ROM: unmap, restore AF and SP, RETN
 v_mmu7  equ #E033
+v_spx   equ #E1B0
 hkstate equ #E034
 dstore  equ #E035
 v_iy    equ #E037
@@ -32,8 +31,9 @@ lop     equ #E15F
 plain_n equ #E160
 curside equ #E162       ; 0 = side A, 1 = side B
 under   equ #E170       ; screen bytes beneath the note (54)
-s_af    equ #3FC2       ; short path stack frame
-s_hl    equ #3FBE
+s_af    equ #E7FE       ; short path stack frame
+s_hl    equ #E7FA
+s_bc    equ #E7FC
 fbuf    equ #E300       ; CHRN list while formatting
 altdsk  equ #E900       ; 256 byte descriptor of the other side
 v_sp    equ #E000
@@ -70,18 +70,37 @@ tib     equ #E200       ; copy of Track-Info block
 stack   equ #E800
 
         org #F000
-; entered from the stub in the NextZXOS Multiface ROM, with RAM page HPAGE at
-; #E000, Multiface still paged in. Stack (MF RAM, top first):
-;   old NextReg #57, selected NextReg, game BC, game AF.  (MFSP) = game SP
-entry:  pop af
-        ld (v_mmu7),a
-        pop af
+; Entered from the stub in the NextZXOS Multiface ROM with RAM page HPAGE at
+; #E000 and the Multiface still paged in. Nothing of NextZXOS' memory is used:
+; the stub left these on the GAME's stack (top first): the game's NextReg #57,
+; the selected NextReg, game BC, game AF.
+entry:  jp hstart
+        defs 3
+tailj:  jp 0                        ; operand patched by the installer: the tail routine in the ROM
+hstart: ld (v_hl),hl                ; the game's HL and DE, before we use them
+        ld (v_de),de
+        ld a,b
+        ld (v_mmu7),a               ; the stub passed the game's MMU7 page in B
+        ld (v_spx),sp               ; SP as the stub left it: 3 words below the NMI's SP
+        ld sp,stack
+        ld a,#56
+        call rdreg
+        ld (v_mmu),a                ; the game's MMU6 page
+        ld hl,(v_spx)               ; the stub's three words, read through the game's memory map
+        call gword
+        ld a,e
         ld (v_sel),a
-        pop bc
-        pop af                      ; game AF, BC
-        ld sp,(MFSP)
-        ld (v_sp),sp
-        ld sp,#3FC4
+        call gword
+        ld (v_bc),de
+        call gword
+        ld (v_af),de
+        ld (v_sp),hl                ; SP as it was when the NMI hit
+        ld de,(v_de)
+        ld hl,(v_af)
+        push hl
+        pop af
+        ld bc,(v_bc)
+        ld hl,(v_hl)
         push af
         ld a,r
         ld (v_r),a
@@ -193,15 +212,22 @@ qdone:  defb #ED,#91,#02,0
         out (c),a
         ld a,(v_r)
         ld b,a
-        sub 56
+        sub 50
         xor b
         and #7F
         xor b
         ld r,a
-        pop hl
-        pop bc
+        ld hl,(s_af)
+        ld (v_af),hl
+        call gpush
+        ld bc,(s_bc)
+        ld hl,(v_sp)
+        dec hl
+        dec hl
+        ld sp,hl                    ; the tail pops the game's AF from here
+        ld hl,(s_hl)
         ld a,(v_mmu7)
-        jp TAIL
+        jp tailj
 miss:   pop hl
         pop bc
 ; ---- full path ----
@@ -323,21 +349,46 @@ spd:    defb #ED,#92,#07
         out (c),a
         ld a,(v_r)                  ; hide our effect on R
         ld b,a
-        sub 64
+        sub 52
         xor b
         and #7F
         xor b
         ld r,a
+        call gpush
         ld iy,(v_iy)
         ld bc,(v_bc)
         ld de,(v_de)
-        ld hl,(v_af)
-        ld sp,#3FC4
-        push hl                     ; game AF at the top of the frame
+        ld hl,(v_sp)
+        dec hl
+        dec hl
+        ld sp,hl                    ; the tail pops the game's AF from here
         ld hl,(v_hl)
         ld a,(v_mmu7)
-        jp TAIL
+        jp tailj
 
+; DE = word at HL in the game's memory; HL moves on
+gword:  call codeb
+        ld e,a
+        inc hl
+        call codeb
+        ld d,a
+        inc hl
+        ret
+; put the game's AF (in v_af) just below its NMI-time SP, for the tail to pop. Keeps DE.
+gpush:  push de
+        ld hl,(v_sp)
+        dec hl
+        push hl
+        ld a,(v_af+1)
+        ld e,a
+        call store
+        pop hl
+        dec hl
+        ld a,(v_af)
+        ld e,a
+        call store
+        pop de
+        ret
 ; CAPS SHIFT + SYMBOL SHIFT held as a command starts: swap sides
 hotkey: push bc
         push hl

@@ -6,7 +6,8 @@ ROMPAGE equ 24
 IMGPAGE equ 32
 BPAGE   equ 64
 HDRPAGE equ 22
-HPAGE   equ 23                      ; handler page, mapped at #E000 by the NMI stub
+HPAGE   equ 23
+        include "stubs.inc"                      ; handler page, mapped at #E000 by the NMI stub
         org #2000
         ld a,h
         or l
@@ -51,6 +52,10 @@ load1:  ld hl,name1
         jp z,ferr
         xor a
         ld (browsed),a              ; one retry, with the short name
+        ld a,(errc)
+        ld (errc1),a
+        ld a,1
+        ld (retried),a
         ld hl,names
         ld de,name1
         ld bc,128
@@ -136,28 +141,28 @@ one:
         ld a,IMGPAGE                ; the boot sector: first sector of track 0
         defb #ED,#92,#56
         ld hl,#C200
-        ld de,bootbuf-reloc+#8000
+        ld de,bootbuf
         ld bc,512
         ldir
-        ld hl,reloc
+        ld hl,relsrc
         ld de,#8000
-        ld bc,relend-reloc
+        ld bc,RELLEN
         ldir
         ld hl,vars
-        ld de,varsbuf-reloc+#8000
+        ld de,varsbuf
         ld bc,512
         ldir
         ld hl,handler
-        ld de,hbuf-reloc+#8000
+        ld de,hbuf
         ld bc,hend-handler
         ldir
-        ld hl,stubA
-        ld de,sabuf-reloc+#8000
-        ld bc,stubAend-stubA
+        ld hl,pieceM
+        ld de,mbuf
+        ld bc,M_LEN
         ldir
-        ld hl,stubB
-        ld de,sbbuf-reloc+#8000
-        ld bc,stubBend-stubB
+        ld hl,pieceO
+        ld de,obuf
+        ld bc,O_LEN
         ldir
         jp #8000
 
@@ -498,9 +503,30 @@ fe1:    call pr
         rst #10
         ld hl,m6
         call pr
-        ld a,(errc)
+        ld a,(retried)
+        or a
+        jr z,fe2
+        ld a,(errc1)                ; two attempts: the long name, then the short one
+        call prnum
+        ld hl,m10
+        call pr
+fe2:    ld a,(errc)
         call prnum
         ld a,13
+        rst #10
+        ld hl,m11                   ; the name itself, as bytes
+        call pr
+        ld hl,(lastn)
+        ld b,10
+fe3:    ld a,(hl)
+        or a
+        jr z,fe4
+        call prhex
+        ld a,' '
+        rst #10
+        inc hl
+        djnz fe3
+fe4:    ld a,13
         rst #10
         ld a,(wasbr)
         or a
@@ -538,6 +564,20 @@ wk2:    xor a
         cpl
         and 31
         jr z,wk2
+        ret
+prhex:  push af
+        rrca
+        rrca
+        rrca
+        rrca
+        call prnib
+        pop af
+prnib:  and 15
+        add a,'0'
+        cp ':'
+        jr c,prn1
+        add a,7
+prn1:   rst #10
         ret
 prnum:  ld b,100
         call pd
@@ -579,7 +619,9 @@ defend:
 m2:     defb "Can't read file: ",0
 m8:     defb "File too big (512K max): ",0
 m9:     defb 13,"Press a key",0
-m6:     defb "Error ",0
+m10:    defb " / ",0
+m11:    defb "Name: ",0
+m6:     defb "Error (esxDOS): ",0
 m7:     defb "Folder: ",0
 m3:     defb "ROM file must be 64K",13,0
 m4:     defb "Unsupported DSK",13,0
@@ -589,6 +631,8 @@ browsed: defb 0
 wasbr:  defb 0
 errc:   defb 0
 lastn:  defw 0
+errc1:  defb 0
+retried: defb 0
 flen:   defs 3
 hdr:    defs 320
 names:  defs 128
@@ -606,130 +650,9 @@ onebyte: defb 0
 vars:   defs 512
 
 ; ---- runs at #8000: no return from here ----
-reloc:
-        di
-        ld sp,#BF00
-        xor a
-        out (#E3),a                 ; page divMMC out
-        ld a,#83
-        ld bc,#243B
-        out (c),a
-        inc b
-        in a,(c)
-        and #FE                     ; disable divMMC until the next reset
-        defb #ED,#92,#83
-        defb #ED,#91,#07,3          ; 28MHz while we work
-; build the RAM page the NMI stub maps at #E000: variables below, code at #F000
-        ld a,HPAGE
-        defb #ED,#92,#56
-        ld hl,#C000
-        ld de,#C001
-        ld bc,#1FFF
-        ld (hl),0
-        ldir
-        ld hl,hbuf-reloc+#8000
-        ld de,#D000
-        ld bc,hend-handler
-        ldir
-        ld hl,varsbuf-reloc+#8000
-        ld de,#C040
-        ld bc,256
-        ldir
-        ld de,#C900
-        ld bc,256
-        ldir
-; patch the NextZXOS Multiface ROM (only if it is the one this was written for)
-        ld a,3
-        ld bc,#243B
-        out (c),a
-        inc b
-        in a,(c)
-        and 7
-        ld (mtype-reloc+#8000),a    ; machine type, to put back afterwards
-        defb #ED,#91,#03,7          ; config mode
-        defb #ED,#91,#04,5          ; Multiface ROM + RAM
-        ld hl,#0066
-        ld a,(hl)
-        cp #C3
-        jp nz,badrom
-        inc hl
-        ld a,(hl)
-        cp #D5
-        jr z,patched                ; already patched by an earlier run
-        cp #6D
-        jr nz,badrom
-        inc hl
-        ld a,(hl)
-        or a
-        jr nz,badrom
-        ld hl,#1941
-        ld b,stubAend-stubA
-        call zeros
-        ld hl,#1FD5
-        ld b,stubBend-stubB
-        call zeros
-        ld hl,sabuf-reloc+#8000
-        ld de,#1941
-        ld bc,stubAend-stubA
-        ldir
-        ld hl,sbbuf-reloc+#8000
-        ld de,#1FD5
-        ld bc,stubBend-stubB
-        ldir
-        ld hl,#0066
-        ld (hl),#C3
-        inc hl
-        ld (hl),#D5
-        inc hl
-        ld (hl),#1F                 ; JP #1FD5
-patched:defb #ED,#91,#04,0
-        ld a,(mtype-reloc+#8000)
-        defb #ED,#92,#03            ; leave config mode, machine type unchanged
-; ready: traps on, then boot the disk the way DOS BOOT would
-        ld a,#06
-        ld bc,#243B
-        out (c),a
-        inc b
-        in a,(c)
-        or 8                        ; Multiface NMI allowed
-        defb #ED,#92,#06
-        defb #ED,#91,#07,0          ; 3.5MHz
-        ld bc,#1FFD
-        xor a
-        out (c),a
-        ld bc,#7FFD
-        ld a,3
-        out (c),a
-        ld hl,bootbuf-reloc+#8000
-        ld de,#FE00
-        ld bc,512
-        ldir
-        defb #ED,#91,#D8,1          ; trap the +3 disk ports
-        ld sp,#FE00
-        im 1
-        jp #FE10
-badrom: ld a,2                      ; not the ROM this was written for: leave alone
-        out (#FE),a
-        defb #ED,#91,#04,0
-        ld a,(mtype-reloc+#8000)
-        defb #ED,#92,#03
-        rst 0                       ; and restart NextZXOS
-zeros:  ld a,(hl)
-        or a
-        jr nz,badrom
-        inc hl
-        djnz zeros
-        ret
-mtype:  defb 0
-varsbuf: equ $
-hbuf:    equ varsbuf+512
-sabuf:   equ hbuf+3300
-sbbuf:   equ sabuf+32
-bootbuf: equ sbbuf+48
-relend:
+relsrc: incbin "reloc.bin"
+        include "reloc.inc"
 handler: incbin "handler_n.bin"
 hend:
-stubA:   incbin "stubA.bin"
-stubAend:
-stubB:   incbin "stubB.bin"
-stubBend:
+pieceM:  incbin "stubM.bin"
+pieceO:  incbin "stubO.bin"

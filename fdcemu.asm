@@ -50,6 +50,10 @@ load1:  ld hl,name1
         jp z,ferr
         xor a
         ld (browsed),a              ; one retry, with the short name
+        ld a,(errc)
+        ld (errc1),a
+        ld a,1
+        ld (retried),a
         ld hl,names
         ld de,name1
         ld bc,128
@@ -491,9 +495,30 @@ fe1:    call pr
         rst #10
         ld hl,m6
         call pr
-        ld a,(errc)
+        ld a,(retried)
+        or a
+        jr z,fe2
+        ld a,(errc1)                ; two attempts: the long name, then the short one
+        call prnum
+        ld hl,m10
+        call pr
+fe2:    ld a,(errc)
         call prnum
         ld a,13
+        rst #10
+        ld hl,m11                   ; the name itself, as bytes
+        call pr
+        ld hl,(lastn)
+        ld b,10
+fe3:    ld a,(hl)
+        or a
+        jr z,fe4
+        call prhex
+        ld a,' '
+        rst #10
+        inc hl
+        djnz fe3
+fe4:    ld a,13
         rst #10
         ld a,(wasbr)
         or a
@@ -531,6 +556,20 @@ wk2:    xor a
         cpl
         and 31
         jr z,wk2
+        ret
+prhex:  push af
+        rrca
+        rrca
+        rrca
+        rrca
+        call prnib
+        pop af
+prnib:  and 15
+        add a,'0'
+        cp ':'
+        jr c,prn1
+        add a,7
+prn1:   rst #10
         ret
 prnum:  ld b,100
         call pd
@@ -572,7 +611,9 @@ defend:
 m2:     defb "Can't read file: ",0
 m8:     defb "File too big (512K max): ",0
 m9:     defb 13,"Press a key",0
-m6:     defb "Error ",0
+m10:    defb " / ",0
+m11:    defb "Name: ",0
+m6:     defb "Error (esxDOS): ",0
 m7:     defb "Folder: ",0
 m3:     defb "ROM file must be 64K",13,0
 m4:     defb "Unsupported DSK",13,0
@@ -582,6 +623,8 @@ browsed: defb 0
 wasbr:  defb 0
 errc:   defb 0
 lastn:  defw 0
+errc1:  defb 0
+retried: defb 0
 flen:   defs 3
 hdr:    defs 320
 names:  defs 128

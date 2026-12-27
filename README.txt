@@ -25,8 +25,15 @@ TWO WAYS TO RUN A DISK
           next disk command (the NMI button belongs to NextZXOS here).
           The DivMMC is switched off while the game runs, so NextZXOS' NMI
           menu cannot save snapshots; "Reset" works.
-          It patches the NextZXOS Multiface ROM in memory, only if the ROM is
-          the version it was written for. A hard reset undoes it.
+          It hooks the NextZXOS NMI ROM in memory (a hard reset undoes it).
+          Nothing is assumed about the ROM version: it reads where the NMI
+          entry jumps, finds unused space for two small pieces, and passes
+          every NMI that is not a disk-port trap back to the original code.
+          If it cannot (the entry at &0066 is not a JP, or there is no free
+          space) it changes NOTHING, draws four hex bytes at the top of the
+          screen, waits for a key, and restarts NextZXOS. The bytes are:
+          reason (01 = entry not a JP, 02/03 = no room for the hook), then the
+          three bytes found at &0066. Please send me those if it happens.
 
 SAVING
 Writes (game saves, formats) change the copy in memory only. To keep them:
@@ -39,18 +46,19 @@ Whether the disk memory survives a reset is not known - if .fdcsave says
 "Nothing left in memory", it did not.
 
 FILE BROWSER
-Add to c:/nextzxos/enBrowsext.cfg:   FDCEmu:f.dsk:<cls:.fdcemu "|"
+Add to c:/nextzxos/enBrowsext.cfg (install.bas prints these):
+   FDCEmu:f.dsk:<cls:.fdcemu "|"
+   fdcNext:f.dsk:<cls:.fdcnext "|"
 
 LIMITS
 One image up to 512K, or two image files up to 256K each (double sided images
 up to 83 tracks in total). Writing, formatting (only if the new layout fits the
 track), read track, scan, overrun, weak/deleted/oversize sectors are supported.
-If a file cannot be opened the command shows the file, the error code (5 = not
-found) and waits for a key.
+If a file cannot be opened or read the command shows which file, the esxDOS error
+number (7 is "access denied"; 4 and 5 are "no such file" and "I/O error" in the
+table I know of), the first bytes of the name in hex, and waits for a key.
 
 Everything here was tested in a simulation. .fdcemu has run games on a real
 Next; .fdcnext and the saving have not.
 
-Build (pasmo): pasmo handler.asm handler.bin ; pasmo handler_n.asm handler_n.bin
- ; pasmo stubA.asm stubA.bin ; pasmo stubB.asm stubB.bin
- ; pasmo fdcemu.asm FDCEMU ; pasmo fdcnext.asm FDCNEXT ; pasmo fdcsave.asm FDCSAVE
+Build with pasmo: sh build.sh (FDCEMU, FDCSAVE) and sh build_next.sh (FDCNEXT).
