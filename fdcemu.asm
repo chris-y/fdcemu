@@ -354,17 +354,20 @@ bs1:    ld (wsp),hl                 ; HL = first byte
         defb #94                    ; M_P3DOS
         jr nc,bserr
         jr nz,bscancel              ; SPACE or BREAK
-; DE = long filename in RAM 7: copy it, mapping RAM 7 for a moment
-        push de
+; DE = long filename in RAM 7: copy it, mapping RAM 7 for a moment. The stack
+; lives in the top 8K, which is swapped for RAM 7 here, so keep the pointer in a
+; variable and use neither the stack nor interrupts until the mapping is back.
+        ld (ptrl),de
         ld a,#56
         call rdreg
         ld (oldmmu),a
         ld a,#57
         call rdreg
         ld (oldmmu7),a
+        di
         defb #ED,#91,#56,14
         defb #ED,#91,#57,15
-        pop hl
+        ld hl,(ptrl)
         ld de,name1
         ld b,127
 bs2:    ld a,(hl)
@@ -380,6 +383,7 @@ bs3:    xor a
         defb #ED,#92,#56
         ld a,(oldmmu7)
         defb #ED,#92,#57
+        ei
         jp defr                     ; default ROM, side B guessed as usual
 bscancel:
         xor a                       ; success: back to BASIC
@@ -419,6 +423,7 @@ m5:     defb "Disk browser unavailable",13,0
 handle: defb 0
 wsp:    defw 0
 oldmmu7: defb 0
+ptrl:   defw 0
 pages:  defb 0
 oldmmu: defb 0
 name1:  defs 128
